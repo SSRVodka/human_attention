@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 DEFAULTS = {
     "github": {"enabled": True, "topics": "machine-learning, developer-tools", "interval": 1800},
     "arxiv": {"enabled": True, "topics": "cs.AI, cs.LG", "interval": 1800},
-    "wallpaper": {"enabled": True, "topics": "landscape", "interval": 1800},
+    "wallpaper": {"enabled": True, "topics": "", "category_how": "", "image_api": 2, "interval": 1800},
 }
 
 
@@ -63,3 +63,12 @@ def initialize():
         INSERT INTO collection_requests SELECT DISTINCT request,kind,day FROM collection_runs ON CONFLICT DO NOTHING;
         CREATE INDEX IF NOT EXISTS items_collection ON items(collection_day DESC,batch DESC);
         """)
+        # One-time switch from the prototype batch adapter; keep collected rows.
+        c.execute("SELECT pg_advisory_xact_lock(730510)")
+        changed = c.execute("""UPDATE sources SET config=config || jsonb_build_object(
+          'image_api',2,'topics',CASE WHEN version=1 AND config->>'topics'='landscape' THEN '' ELSE config->>'topics' END,
+          'category_how',CASE WHEN version=1 AND config->>'topics'='landscape' THEN '' ELSE 'photography' END),
+          version=version+1 WHERE id='wallpaper' AND NOT config ? 'image_api' RETURNING version""").fetchone()
+        if changed:
+            c.execute("DELETE FROM source_buffers WHERE source='wallpaper'")
+            c.execute("UPDATE items SET profile=%s WHERE source='wallpaper'", (changed['version'],))

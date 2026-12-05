@@ -241,3 +241,58 @@ def test_mixing_respects_days_single_source_and_updates():
     mixed = feed.mix(rows, 'stable', {'source':'a','collection_day':'2026-12-05'})
     assert mixed[0]['source'] != 'a'
     assert mixed == feed.mix(rows, 'stable', {'source':'a','collection_day':'2026-12-05'})
+
+
+def test_random_images_use_aggregate_no_filters_or_original_requests(monkeypatch):
+    monkeypatch.setattr(sources.random, 'choice', lambda _: 'snakemobile')
+    requests = []
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={'status':1, 'data': {'id':'image-one','title':'Image',
+            'thumburl':'https://example.org/thumbnail.webp','imgurl':'https://example.org/original.jpg',
+            'width':800,'height':1200}})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        rows, cursor, exhausted = sources.fetch('wallpaper','random',db.DEFAULTS['wallpaper'],None,'device',h)
+    assert len(requests) == 1 and requests[0].url.path == '/snakemobile/random'
+    assert 'catehow' not in requests[0].url.params and 'catewhat' not in requests[0].url.params
+    assert 'Timeline-Client' not in requests[0].headers
+    assert rows[0]['image'].endswith('thumbnail.webp') and rows[0]['height'] == 1200
+    assert cursor is None and not exhausted
+
+
+def test_image_categories_validation_and_authorized_query(monkeypatch):
+    catalog = {'how':[{'id':'photography','name':'摄影'}], 'what':[{'id':'landscape','name':'风光'}]}
+    monkeypatch.setattr(sources,'choices',lambda _:catalog)
+    client = TestClient(app)
+    config = {**db.DEFAULTS['wallpaper'],'topics':'landscape','category_how':'photography'}
+    monkeypatch.delenv('TIMELINE_CLIENT_KEY',raising=False)
+    assert client.put('/sources/wallpaper',json=config).status_code == 400
+    monkeypatch.setenv('TIMELINE_CLIENT_KEY','fixture-key')
+    assert client.put('/sources/wallpaper',json=config).status_code == 200
+    assert client.put('/sources/wallpaper',json={**config,'topics':'invented'}).status_code == 400
+    def respond(request):
+        assert request.headers['Timeline-Client'] == 'fixture-key'
+        assert request.url.params['catewhat'] == 'landscape'
+        assert request.url.params['catehow'] == 'photography'
+        return httpx.Response(200,json={'status':0,'msg':'无访问权限'})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        with pytest.raises(sources.GalleryError):
+            sources.fetch('wallpaper','random',config,None,'device',h)
+    assert not worker.collect_once(None)
+
+
+def test_image_default_migration_and_bounded_random_requests(monkeypatch):
+    with db.connect() as c:
+        c.execute("UPDATE sources SET config=%s WHERE id='wallpaper'", (Jsonb({'enabled':True,'topics':'landscape','interval':1800}),))
+        c.execute("INSERT INTO source_buffers(source,staged) VALUES('wallpaper','[{\"old\":true}]')")
+        c.execute("UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'wallpaper'")
+    db.initialize()
+    with db.connect() as c:
+        assert c.execute("SELECT config FROM sources WHERE id='wallpaper'").fetchone()['config']['topics'] == ''
+        assert c.execute("SELECT 1 FROM source_buffers WHERE source='wallpaper'").fetchone() is None
+    row = sources.item('wallpaper','one','image','Image','https://example.org/one')
+    monkeypatch.setattr(sources,'fetch',lambda *args:([row],None,False))
+    collection.authorize('images','manual',collection.today())
+    drain()
+    result = collection.results('images')['sources'][0]
+    assert result['calls'] == 10 and result['collected'] == 1 and result['state'] == 'exhausted'

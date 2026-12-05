@@ -7,6 +7,8 @@ from psycopg.types.json import Jsonb
 from . import collection, db, feed, models, sources
 from datetime import datetime
 from uuid import UUID
+from typing import Literal
+import os
 
 
 @asynccontextmanager
@@ -42,7 +44,7 @@ def feedback(item_id: str, body: Feedback):
 @app.get("/saved")
 def saved():
     with db.connect() as c:
-        return {"items": [{**r["data"], "saved": True} for r in c.execute("SELECT data FROM items WHERE saved ORDER BY fetched DESC LIMIT 500")]}
+        return {"items": [{**r["data"], "saved": True, "collection_day": str(r["collection_day"]) if r["collection_day"] else None} for r in c.execute("SELECT data,collection_day FROM items WHERE saved ORDER BY fetched DESC LIMIT 500")]}
 
 
 @app.get("/status")
@@ -59,19 +61,32 @@ def status():
 
 class Settings(BaseModel):
     enabled: bool
-    topics: str = Field(min_length=1, max_length=300)
+    topics: str = Field(default="", max_length=300)
+    category_how: str = ""
+    query_mode: Literal["auto", "categories", "keywords"] = "auto"
+    image_api: int = 2
     interval: int = Field(ge=60, le=86400)
     account_id: str | None = None
 
 
 @app.put("/sources/{source}")
 def settings(source: str, body: Settings):
-    if source not in sources.CAPABILITIES or not any(t.strip() for t in body.topics.split(",")):
+    if source not in sources.CAPABILITIES or (source != "wallpaper" and not any(t.strip() for t in body.topics.split(","))):
         raise HTTPException(400, "Select a known source and enter topics")
+    if source == "wallpaper" and (body.topics or body.category_how):
+        if not os.getenv("TIMELINE_CLIENT_KEY"):
+            raise HTTPException(400, "Category filters require TIMELINE_CLIENT_KEY on the server")
+        catalog = source_options(source)
+        if body.topics not in {"", *(r['id'] for r in catalog['what'])} or body.category_how not in {"", *(r['id'] for r in catalog['how'])}:
+            raise HTTPException(400, "Select a category from the menu")
+    if source == "arxiv" and body.query_mode == "categories":
+        valid = {r['id'] for r in source_options(source)['categories']}
+        if any(t.strip() not in valid for t in body.topics.split(',')):
+            raise HTTPException(400, "Select arXiv categories from the menu")
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         previous = c.execute("SELECT config FROM sources WHERE id=%s FOR UPDATE", (source,)).fetchone()["config"]
-        changed = previous["topics"] != body.topics
+        changed = previous["topics"] != body.topics or previous.get("category_how", "") != body.category_how or previous.get("query_mode", "auto") != body.query_mode
         c.execute("UPDATE sources SET config=%s,version=version+%s WHERE id=%s", (Jsonb(body.model_dump()), int(changed), source))
         if changed:
             c.execute("DELETE FROM source_buffers WHERE source=%s", (source,))
@@ -98,3 +113,15 @@ def refresh_status(request_id: UUID):
 @app.get('/updates')
 def updates(since: datetime):
     return feed.updates(since)
+
+
+@app.get('/sources/{source}/options')
+def source_options(source: str):
+    if source not in sources.CAPABILITIES:
+        raise HTTPException(404, "Unknown source")
+    if source == 'github':
+        return {'suggestions': ['machine-learning', 'developer-tools', 'artificial-intelligence', 'rust', 'flutter', 'linux']}
+    try:
+        return {**sources.choices(source), 'filters_available': bool(os.getenv('TIMELINE_CLIENT_KEY'))}
+    except Exception:
+        raise HTTPException(503, "Category catalog unavailable; try again")

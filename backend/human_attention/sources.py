@@ -1,7 +1,10 @@
 import hashlib
+import html
+from functools import lru_cache
 import json
 import os
 import re
+import random
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -51,7 +54,8 @@ def fetch(source, operation, config, cursor, device, h):
         return data, nxt, exhausted
     if source == "arxiv":
         topics = [t.strip() for t in config["topics"].split(",") if t.strip()]
-        query = " OR ".join(("cat:" if re.fullmatch(r"[a-z-]+\.[A-Z]+", t) else "all:") + t for t in topics)
+        mode = config.get("query_mode", "auto")
+        query = " OR ".join(("cat:" if mode == "categories" or (mode == "auto" and re.fullmatch(r"[a-z-]+\.[A-Z]+", t)) else "all:") + t for t in topics)
         start = cursor.get("start", 0)
         response = get(h, "https://export.arxiv.org/api/query", params={"search_query": query, "start": start, "max_results": 40, "sortBy": "submittedDate", "sortOrder": "descending"})
         root = ET.fromstring(response.text)
@@ -64,18 +68,62 @@ def fetch(source, operation, config, cursor, device, h):
                 raise ValueError("arXiv rejected the search query")
             data.append(item(source, external, "paper", read("title"), "https://arxiv.org/abs/" + external, read("summary"), ", ".join(a.findtext("a:name", "", ns) for a in entry.findall("a:author", ns)), read("published"), updated=read("updated")))
         return data, {"start": start + len(data)}, len(data) < 40
-    params = {"order": "random", "seed": cursor.get("seed", int(time.time() * 1000)), "no": cursor.get("no", 99999999), "id": "", "catehow": "photography", "catewhat": config["topics"].strip()}
-    response = get(h, "https://api.nguaduot.cn/snake/v4", params=params, headers={"Timeline-Client": "timelineweb", "Timeline-Device": device, "Referer": "https://gallery.timeline.ink/"}).json()
-    if response["status"] != 1:
-        raise ValueError("Wallpaper source: " + response.get("msg", "request rejected")[:120])
-    rows = response["data"]
-    data = [item(source, r["id"], "image", r.get("title") or r.get("topic", "").strip(",").replace(",,", " · ") or "A moment outside", r.get("srcurl") or "https://gallery.timeline.ink/rand", r.get("story", ""), r.get("copyright", ""), None, image=r["thumburl"], original=r["imgurl"], width=r["width"], height=r["height"], external_id=r["id"]) for r in rows if not r.get("extend") and r.get("thumburl")]
-    # Gallery fallback links are shared; retain a stable fragment to identify each image.
+    provider = cursor.get("provider") or random.choice(("snake", "snakemobile"))
+    category = config.get("topics", "").strip()
+    how = config.get("category_how", "")
+    if not category and not how:
+        # A nonce prevents intermediary caches from replaying the same random draw.
+        response = get(h, f"https://api.nguaduot.cn/{provider}/random",
+                       params={"json": 1, "_": time.time_ns()}).json()
+        require_gallery_success(response)
+        raw = response["data"]
+        rows = raw if isinstance(raw, list) else [raw]
+        next_cursor, exhausted = None, False
+    else:
+        key = os.getenv("TIMELINE_CLIENT_KEY")
+        if not key:
+            raise ValueError("Image category filters require TIMELINE_CLIENT_KEY on the server")
+        params = {"order": "random", "seed": cursor.get("seed", int(time.time() * 1000)),
+                  "no": cursor.get("no", 99999999), "catehow": how, "catewhat": category}
+        response = get(h, f"https://api.nguaduot.cn/{provider}/v4", params=params,
+                       headers={"Timeline-Client": key, "Timeline-Device": device}).json()
+        require_gallery_success(response)
+        rows = response["data"]
+        number = min((r["no"] for r in rows if "no" in r), default=1) - 1
+        next_cursor, exhausted = {"seed": params["seed"], "no": number, "provider": provider}, not rows or number < 1
+    data = [item(source, r["id"], "image", r.get("title") or (r.get("topic") or "").strip(",").replace(",,", " · ") or "A moment outside",
+                 r.get("srcurl") or "https://gallery.timeline.ink/rand", r.get("story") or "", r.get("copyright") or "", None,
+                 image=r["thumburl"], original=r.get("imgurl") or r.get("srcurl"), width=r["width"], height=r["height"],
+                 external_id=r["id"], image_provider=provider) for r in rows if not r.get("extend") and r.get("thumburl")]
     for row in data:
         if row["url"] == "https://gallery.timeline.ink/rand":
-            row["url"] += "#" + row["external_id"]
-    number = min((r["no"] for r in rows if "no" in r), default=1) - 1
-    return data, {"seed": params["seed"], "no": number}, not rows or number < 1
+            row["url"] += "#" + str(row["external_id"])
+    return data, next_cursor, exhausted
+
+
+class GalleryError(ValueError):
+    pass
+
+
+def require_gallery_success(response):
+    if response.get("status") != 1:
+        raise GalleryError("Timeline API rejected the request; check service authorization and configuration")
+
+
+@lru_cache(maxsize=2)
+def choices(source):
+    # Catalogs are read-only metadata, cached until process restart.
+    with client() as h:
+        if source == "wallpaper":
+            response = get(h, "https://api.nguaduot.cn/snake/cate/v2").json()
+            require_gallery_success(response)
+            return {kind: [{"id": r["id"], "name": r["name"]} for r in response["data"] if r["version"] == kind]
+                    for kind in ("how", "what")}
+        page = get(h, "https://arxiv.org/category_taxonomy").text
+        rows = re.findall(r'<h4[^>]*>\s*([\w.-]+)\s*<span>\((.*?)\)</span>\s*</h4>', page, re.S)
+        if not rows:
+            raise ValueError("arXiv category catalog unavailable")
+        return {"categories": [{"id": key, "name": html.unescape(name)} for key, name in rows]}
 
 
 def content_hash(data):

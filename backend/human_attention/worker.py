@@ -23,6 +23,8 @@ def retry(exc, attempts):
             except (ValueError, TypeError):
                 pass
         return f"Upstream HTTP {exc.response.status_code}; retry scheduled", delay
+    if isinstance(exc, sources.GalleryError):
+        return str(exc), delay
     # Do not put request URLs, credentials, or upstream response bodies in status/logs.
     return f"{type(exc).__name__}; retry scheduled", delay
 

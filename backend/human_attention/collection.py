@@ -61,6 +61,7 @@ def collect_once(h):
         if not run:
             return False
         source = run['source']
+        max_calls = max(1, int(os.getenv('IMAGE_RUN_REQUEST_LIMIT', '10'))) if source == 'wallpaper' else 5
         left = run['budget'] - run['collected']
         if run['kind'] == 'scheduled':
             used = c.execute("SELECT coalesce(sum(collected),0) n FROM collection_runs WHERE source=%s AND day=%s AND kind='scheduled'", (source, day)).fetchone()['n']
@@ -73,14 +74,14 @@ def collect_once(h):
         if buffer['exhausted'] and not buffer['staged'] and run['calls'] == 0:
             buffer['cursor'], buffer['exhausted'] = None, False
         staged = buffer['staged']
-        if not staged and not buffer['exhausted'] and run['calls'] < 5:
+        if not staged and not buffer['exhausted'] and run['calls'] < max_calls:
             c.execute('UPDATE collection_runs SET calls=calls+1 WHERE id=%s', (run['id'],))
             try:
                 staged, cursor, exhausted = sources.fetch(source, 'random' if source == 'wallpaper' else 'history', run['config'], buffer['cursor'], run['device'], h)
             except Exception as exc:
                 error, delay = retry(exc, run['attempts'])
                 c.execute("UPDATE collection_runs SET attempts=attempts+1,state=%s,error=%s,due=now()+%s*interval '1 second' WHERE id=%s",
-                          ('failed' if run['calls'] >= 4 else 'pending', error, delay, run['id']))
+                          ('failed' if run['calls'] >= max_calls - 1 else 'pending', error, delay, run['id']))
                 c.execute('UPDATE sources SET error=%s WHERE id=%s', (error, source))
                 return True
             buffer['exhausted'] = exhausted
@@ -95,13 +96,13 @@ def collect_once(h):
             row = staged.pop(0)
             inserted = c.execute('''INSERT INTO items(id,source,url,data,hash,profile,published,discovery,collection_day,admitted,batch)
               VALUES(%s,%s,%s,%s,%s,%s,%s,true,%s,now(),%s) ON CONFLICT(url) DO UPDATE SET
-              data=EXCLUDED.data,hash=EXCLUDED.hash,profile=EXCLUDED.profile,
+              data=jsonb_set(EXCLUDED.data,'{id}',to_jsonb(items.id)),hash=EXCLUDED.hash,profile=EXCLUDED.profile,
               fetched=now(),published=EXCLUDED.published RETURNING (xmax=0) inserted''',
               (row['id'], source, row['url'], Jsonb(row), sources.content_hash(row), run['version'], row.get('published'), day, run['id'])).fetchone()
             added += inserted['inserted']
         c.execute('UPDATE source_buffers SET staged=%s WHERE source=%s', (Jsonb(staged), source))
         calls = c.execute('SELECT calls FROM collection_runs WHERE id=%s', (run['id'],)).fetchone()['calls']
-        state = 'complete' if added == left else ('exhausted' if not staged and (buffer['exhausted'] or calls >= 5) else 'pending')
+        state = 'complete' if added == left else ('exhausted' if not staged and (buffer['exhausted'] or calls >= max_calls) else 'pending')
         c.execute('UPDATE collection_runs SET collected=collected+%s,state=%s,error=NULL WHERE id=%s', (added, state, run['id']))
     return True
 
