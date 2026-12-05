@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from human_attention import db, feed, models, sources, worker
+from human_attention import collection, db, feed, models, sources, worker
 from human_attention.api import app
 
 
@@ -18,6 +18,7 @@ def database(monkeypatch):
     with db.connect() as c:
         c.execute("TRUNCATE sources CASCADE")
         c.execute("TRUNCATE sessions CASCADE")
+        c.execute("TRUNCATE collection_requests")
     db.initialize()
 
 
@@ -54,7 +55,7 @@ def test_feedback_and_settings_persist():
     client.patch("/items/" + ids[0], json={"viewed": True, "saved": True})
     client.patch("/items/" + ids[1], json={"disliked": True})
     second = TestClient(app)
-    assert len(second.get("/feed").json()["items"]) == 7
+    assert len(second.get("/feed").json()["items"]) == 8
     assert second.get("/saved").json()["items"][0]["id"] == ids[0]
     assert second.put("/sources/github", json={"enabled": False, "topics": "rust", "interval": 600}).status_code == 200
     db.initialize()
@@ -65,28 +66,27 @@ def test_feedback_and_settings_persist():
 
 def test_source_failure_backoff_and_collection_transaction(monkeypatch):
     with db.connect() as c:
-        c.execute("UPDATE jobs SET due=now()+interval '1 hour'")
-        c.execute("UPDATE jobs SET due=now() WHERE source='github' AND operation='history'")
+        c.execute("UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'github'")
+    collection.authorize("test", "manual", collection.today())
     request = httpx.Request("GET", "https://example.org")
     def failed(*args):
         raise httpx.HTTPStatusError("rate limit", request=request, response=httpx.Response(429, headers={"Retry-After": "120"}, request=request))
     monkeypatch.setattr(sources, "fetch", failed)
     assert worker.collect_once(None)
     with db.connect() as c:
-        row = c.execute("SELECT * FROM jobs WHERE source='github' AND operation='history'").fetchone()
-        assert row["attempts"] == 1 and row["cursor"] is None
+        row = c.execute("SELECT * FROM collection_runs WHERE source='github'").fetchone()
+        assert row["attempts"] == 1 and row["collected"] == 0
     feed.page()  # Refill must preserve a failed job's delay.
     with db.connect() as c:
-        assert c.execute("SELECT due FROM jobs WHERE source='github' AND operation='history'").fetchone()["due"] == row["due"]
-        c.execute("UPDATE jobs SET due=now()+interval '1 hour'")
-        c.execute("UPDATE jobs SET due=now() WHERE source='github' AND operation='history'")
+        assert c.execute("SELECT due FROM collection_runs WHERE source='github'").fetchone()["due"] == row["due"]
+        c.execute("UPDATE collection_runs SET due=now()")
     data = sources.item("github", 1, "repository", "Example", "https://example.org/one")
     monkeypatch.setattr(sources, "fetch", lambda *args: ([data], {"page": 2}, False))
     assert worker.collect_once(None)
     db.initialize()
     with db.connect() as c:
         assert c.execute("SELECT count(*) AS n FROM items").fetchone()["n"] == 1
-        assert c.execute("SELECT cursor FROM jobs WHERE source='github' AND operation='history'").fetchone()["cursor"] == {"page": 2}
+        assert c.execute("SELECT cursor FROM source_buffers WHERE source='github'").fetchone()["cursor"] == {"page": 2}
 
 
 @pytest.mark.parametrize("provider", ["openjev", "general"])
@@ -112,3 +112,109 @@ def test_model_contracts_and_errors(monkeypatch, provider):
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))) as h:
         with pytest.raises(httpx.HTTPStatusError):
             models.evaluate(h, data, "AI")
+
+
+def only_github():
+    with db.connect() as c:
+        c.execute("UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'github'")
+
+
+def fake_pages(source, operation, config, cursor, device, h):
+    start = (cursor or {}).get('offset', 0)
+    return [sources.item(source, n, 'repository', f'Repo {n}', f'https://example.org/{n}')
+            for n in range(start, start + 80)], {'offset': start + 80}, False
+
+
+def drain():
+    for _ in range(30):
+        if not worker.collect_once(None):
+            return
+    pytest.fail('Collection failed to reach bounded completion')
+
+
+def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
+    only_github()
+    monkeypatch.setattr(sources, 'fetch', fake_pages)
+    day = collection.today()
+    collection.authorize('morning', 'scheduled', day)
+    collection.authorize('evening', 'scheduled', day)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda _: drain(), range(3)))
+    db.initialize()
+    collection.authorize('morning', 'scheduled', day)
+    drain()
+    with db.connect() as c:
+        assert c.execute('SELECT sum(collected) n FROM collection_runs').fetchone()['n'] == 100
+        buffer = c.execute('SELECT * FROM source_buffers').fetchone()
+        assert len(buffer['staged']) == 60 and buffer['cursor'] == {'offset': 160}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda _: collection.authorize('manual', 'manual', day), range(3)))
+    drain()
+    assert collection.results('manual')['sources'][0]['collected'] == 10
+    with db.connect() as c:
+        assert c.execute('SELECT count(*) n FROM items').fetchone()['n'] == 110
+        assert len(c.execute('SELECT staged FROM source_buffers').fetchone()['staged']) == 50
+    # No trigger on database initialization, browsing, source edit or day rollover.
+    monkeypatch.setattr(sources, 'fetch', lambda *args: pytest.fail('Unrequested source fetch'))
+    feed.page()
+    TestClient(app).put('/sources/github', json={'enabled': True, 'topics': 'rust', 'interval': 600})
+    db.initialize()
+    assert not worker.collect_once(None)
+    from datetime import timedelta
+    monkeypatch.setattr(collection, 'today', lambda: day + timedelta(days=1))
+    assert not worker.collect_once(None)
+
+
+def test_duplicates_bounded_and_expired_work(monkeypatch):
+    only_github()
+    monkeypatch.setattr(sources, 'fetch', lambda *args: fake_pages('github', None, None, None, None, None))
+    collection.authorize('first', 'scheduled', collection.today())
+    drain()
+    result = collection.results('first')['sources'][0]
+    assert result['collected'] == 80 and result['calls'] == 5 and result['state'] == 'exhausted'
+    from datetime import timedelta
+    collection.authorize('expired', 'manual', collection.today() - timedelta(days=1))
+    assert not worker.collect_once(None)
+    assert collection.results('expired')['sources'][0]['state'] == 'expired'
+
+
+def test_schedule_timezone_restart_and_dst(monkeypatch):
+    from datetime import datetime
+    only_github()
+    monkeypatch.setenv('COLLECTION_TIMEZONE', 'America/New_York')
+    monkeypatch.setenv('COLLECTION_TIMES', '01:30,02:30')
+    def tick(a, b):
+        collection.schedule(datetime.fromisoformat(a), datetime.fromisoformat(b))
+    # Fall back: two 01:30 instants authorize just one run.
+    tick('2026-11-01T05:29:59+00:00', '2026-11-01T06:30:01+00:00')
+    tick('2026-11-01T06:29:59+00:00', '2026-11-01T06:30:01+00:00')
+    # Spring forward: nonexistent 02:30 never occurs.
+    tick('2026-03-08T06:59:59+00:00', '2026-03-08T07:31:00+00:00')
+    with db.connect() as c:
+        assert c.execute('SELECT count(*) n FROM collection_runs').fetchone()['n'] == 1
+    monkeypatch.setenv('COLLECTION_TIMEZONE', 'Asia/Shanghai')
+    assert str(collection.today(datetime.fromisoformat('2026-12-05T16:01:00+00:00'))) == '2026-12-06'
+    monkeypatch.setenv('COLLECTION_TIMES', '09:00,18:00')
+    tick('2026-12-05T01:00:10+00:00', '2026-12-05T01:00:20+00:00')  # Restart after slot.
+    with db.connect() as c:
+        assert c.execute('SELECT count(*) n FROM collection_runs').fetchone()['n'] == 1
+
+
+def test_async_ai_visibility_updates_keep_day(monkeypatch):
+    from datetime import datetime, timezone
+    only_github()
+    monkeypatch.setenv('AI_PROVIDER', 'general')
+    monkeypatch.setattr(sources, 'fetch', fake_pages)
+    collection.authorize('ai', 'manual', collection.today())
+    drain()
+    assert feed.page()['items'] == []
+    assert collection.results('ai')['sources'][0]['pending'] == 10
+    since = datetime.now(timezone.utc)
+    monkeypatch.setattr(sources, 'fetch', lambda *args: pytest.fail('AI fetched a source'))
+    monkeypatch.setattr(models, 'evaluate', lambda *args: {'relevance': .9, 'labels': []})
+    worker.evaluate_once(None)
+    cards = feed.updates(since)['items']
+    assert len(cards) == 1 and cards[0]['collection_day'] == str(collection.today())
+    monkeypatch.setattr(models, 'evaluate', lambda *args: {'relevance': .1, 'labels': []})
+    worker.evaluate_once(None)
+    assert collection.results('ai')['sources'][0]['filtered'] == 1

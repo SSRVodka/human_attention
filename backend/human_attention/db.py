@@ -44,5 +44,21 @@ def initialize():
         """)
         for source, config in DEFAULTS.items():
             c.execute("INSERT INTO sources(id,config) VALUES(%s,%s) ON CONFLICT DO NOTHING", (source, Jsonb(config)))
-            for operation in (["random"] if source == "wallpaper" else ["latest", "history"]):
-                c.execute("INSERT INTO jobs(source,operation) VALUES(%s,%s) ON CONFLICT DO NOTHING", (source, operation))
+        c.execute("""
+        ALTER TABLE items ADD COLUMN IF NOT EXISTS collection_day date;
+        ALTER TABLE items ADD COLUMN IF NOT EXISTS admitted timestamptz;
+        ALTER TABLE items ADD COLUMN IF NOT EXISTS batch bigint;
+        ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS completed timestamptz;
+        CREATE TABLE IF NOT EXISTS collection_requests (
+          request text PRIMARY KEY, kind text NOT NULL, day date NOT NULL);
+        CREATE TABLE IF NOT EXISTS collection_runs (
+          id bigserial PRIMARY KEY, request text NOT NULL, source text REFERENCES sources(id),
+          day date NOT NULL, kind text NOT NULL, budget int NOT NULL, collected int NOT NULL DEFAULT 0,
+          calls int NOT NULL DEFAULT 0, attempts int NOT NULL DEFAULT 0,
+          state text NOT NULL DEFAULT 'pending', error text, due timestamptz NOT NULL DEFAULT now(),
+          UNIQUE(request,source));
+        CREATE TABLE IF NOT EXISTS source_buffers (
+          source text PRIMARY KEY REFERENCES sources(id), cursor jsonb, staged jsonb NOT NULL DEFAULT '[]',
+          exhausted boolean NOT NULL DEFAULT false);
+        CREATE INDEX IF NOT EXISTS items_collection ON items(collection_day DESC,batch DESC);
+        """)

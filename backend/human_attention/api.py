@@ -4,7 +4,9 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
-from . import db, feed, models, sources
+from . import collection, db, feed, models, sources
+from datetime import datetime
+from uuid import UUID
 
 
 @asynccontextmanager
@@ -49,10 +51,10 @@ def status():
         rows = c.execute("SELECT id,config,success,error FROM sources ORDER BY id").fetchall()
         for row in rows:
             row["capabilities"] = sources.CAPABILITIES[row["id"]]
-            row["jobs"] = c.execute("SELECT operation,due,attempts,exhausted FROM jobs WHERE source=%s", (row["id"],)).fetchall()
+            row["jobs"] = c.execute("SELECT kind AS operation,due,attempts,state FROM collection_runs WHERE source=%s ORDER BY id DESC LIMIT 3", (row["id"],)).fetchall()
             row["count"] = c.execute("SELECT count(*) AS n FROM items WHERE source=%s", (row["id"],)).fetchone()["n"]
         pending = c.execute("SELECT count(*) AS n FROM evaluations WHERE model=%s AND result IS NULL", (models.identity(),)).fetchone()["n"]
-        return {"sources": rows, "ai": models.identity(), "pending_evaluations": pending}
+        return {"sources": rows, "ai": models.identity(), "pending_evaluations": pending, "collection": collection.config()}
 
 
 class Settings(BaseModel):
@@ -72,7 +74,27 @@ def settings(source: str, body: Settings):
         changed = previous["topics"] != body.topics
         c.execute("UPDATE sources SET config=%s,version=version+%s WHERE id=%s", (Jsonb(body.model_dump()), int(changed), source))
         if changed:
-            c.execute("UPDATE jobs SET cursor=NULL,exhausted=false,attempts=0,due=now() WHERE source=%s", (source,))
-        else:
-            c.execute("UPDATE jobs SET due=least(due,now()+%s*interval '1 second') WHERE source=%s AND attempts=0", (body.interval, source))
+            c.execute("DELETE FROM source_buffers WHERE source=%s", (source,))
+            c.execute("UPDATE items SET profile=profile+1 WHERE source=%s", (source,))
     return {"ok": True}
+
+
+class Refresh(BaseModel):
+    request_id: UUID
+
+
+@app.post('/refresh')
+def refresh(body: Refresh):
+    request = str(body.request_id)
+    collection.authorize(request, 'manual', collection.today())
+    return collection.results(request)
+
+
+@app.get('/refresh/{request_id}')
+def refresh_status(request_id: UUID):
+    return collection.results(str(request_id))
+
+
+@app.get('/updates')
+def updates(since: datetime):
+    return feed.updates(since)
