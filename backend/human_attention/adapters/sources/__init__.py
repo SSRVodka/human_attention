@@ -10,9 +10,14 @@ from ...domain.contracts import (
     SourceKind,
     SourceAdapter,
 )
-from . import arxiv, github, rss, timeline
-from .catalog import choices
-from .common import client, image_allowed, image_exclusions, item
+from . import arxiv, github, rss, timeline, google_news, telegram, reddit, x
+from .catalog import choices as choices
+from .common import (
+    client as client,
+    image_allowed as image_allowed,
+    image_exclusions as image_exclusions,
+    item as item,
+)
 
 
 @dataclass(frozen=True)
@@ -25,7 +30,7 @@ class Adapter:
     ) -> FetchResult:
         if operation not in self.capabilities:
             raise ValueError("Unsupported source operation")
-        rows, next_cursor, exhausted = self.parse(
+        rows, next_cursor, exhausted, *diagnostics = self.parse(
             source.id,
             operation,
             source.config.model_dump(),
@@ -34,7 +39,10 @@ class Adapter:
             client,
         )
         return FetchResult(
-            [ContentItem.model_validate(row) for row in rows], next_cursor, exhausted
+            [ContentItem.model_validate(row) for row in rows],
+            next_cursor,
+            exhausted,
+            diagnostics[0] if diagnostics else [],
         )
 
 
@@ -43,6 +51,10 @@ REGISTRY: dict[SourceKind, SourceAdapter] = {
     SourceKind.ARXIV: Adapter(arxiv.fetch, ("latest", "history", "search")),
     SourceKind.TIMELINE: Adapter(timeline.fetch, ("random",)),
     SourceKind.RSS: Adapter(rss.fetch, ("latest", "history")),
+    SourceKind.GOOGLE_NEWS: Adapter(google_news.fetch, ("latest", "history")),
+    SourceKind.TELEGRAM: Adapter(telegram.fetch, ("latest", "history")),
+    SourceKind.REDDIT: Adapter(reddit.fetch, ("latest", "history")),
+    SourceKind.X: Adapter(x.fetch, ("latest", "history")),
 }
 
 

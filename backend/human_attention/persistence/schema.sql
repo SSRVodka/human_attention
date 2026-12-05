@@ -1,3 +1,4 @@
+CREATE TABLE IF NOT EXISTS providers (kind text PRIMARY KEY, enabled boolean NOT NULL DEFAULT false);
 CREATE TABLE IF NOT EXISTS sources (
   id text PRIMARY KEY, kind text NOT NULL, config jsonb NOT NULL, version int NOT NULL DEFAULT 1,
   success timestamptz, error text, device text NOT NULL DEFAULT gen_random_uuid()::text);

@@ -1,4 +1,4 @@
-import os
+from ... import config as runtime
 import re
 import httpx
 
@@ -6,12 +6,12 @@ import httpx
 def image_exclusions():
     providers = [
         s.strip()
-        for s in os.getenv("IMAGE_EXCLUDED_PROVIDERS", "").split(",")
+        for s in runtime.get("IMAGE_EXCLUDED_PROVIDERS", "").split(",")
         if s.strip()
     ]
     hosts = [
         s.strip().lower()
-        for s in os.getenv("IMAGE_EXCLUDED_HOSTS", "p.ananas.chaoxing.com").split(",")
+        for s in runtime.get("IMAGE_EXCLUDED_HOSTS", "p.ananas.chaoxing.com").split(",")
         if s.strip()
     ]
     pattern = (

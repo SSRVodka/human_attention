@@ -1,5 +1,5 @@
 import hashlib
-import os
+from ... import config as runtime
 import random
 import time
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -24,7 +24,7 @@ def fetch(source, operation, config, cursor, device, h):
         f"https://api.nguaduot.cn/{provider}/v4",
         params=params,
         headers={
-            "Timeline-Client": os.getenv("TIMELINE_CLIENT_KEY", "timelineweb"),
+            "Timeline-Client": runtime.get("TIMELINE_CLIENT_KEY", "timelineweb"),
             "Timeline-Device": device,
             "Timeline-User": "",
             "Timeline-Pwd": "",

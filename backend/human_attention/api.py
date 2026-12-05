@@ -11,6 +11,7 @@ from .domain.contracts import (
     Refresh,
     Settings,
     Subscription,
+    ProviderSettings,
 )
 from .persistence import database
 from .application import collection, feed, media, subscriptions
@@ -101,3 +102,8 @@ def thumbnail(item_id: str, retry: bool = False):
 def original(item_id: str):
     chunks, mime, headers = media.original(item_id)
     return StreamingResponse(chunks, media_type=mime, headers=headers)
+
+
+@app.put("/providers/{kind}")
+def provider_settings(kind: str, body: ProviderSettings):
+    return subscriptions.provider_settings(kind, body.enabled)

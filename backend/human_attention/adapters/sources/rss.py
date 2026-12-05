@@ -93,7 +93,9 @@ def fetch(source, operation, config, cursor, device, h):
                     title,
                     link or config["url"].split("#")[0] + "#entry-" + key,
                     text,
-                    plain(entry.get("author", "")) or config["name"],
+                    plain(entry.get("author", ""))
+                    or plain(entry.get("source", {}).get("title", ""))
+                    or config["name"],
                     published,
                     source_name=config["name"],
                 )

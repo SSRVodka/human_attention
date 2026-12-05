@@ -12,6 +12,7 @@ def database(monkeypatch):
     db.initialize()
     with db.connect() as c:
         c.execute("TRUNCATE sources CASCADE")
+        c.execute("TRUNCATE providers")
         c.execute("TRUNCATE sessions CASCADE")
         c.execute("TRUNCATE collection_requests CASCADE")
         c.execute("TRUNCATE thumbnail_cache")

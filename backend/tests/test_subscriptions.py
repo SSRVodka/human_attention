@@ -16,6 +16,7 @@ from human_attention.persistence import database as db, collection as runs
 
 
 def subscribe(client, name, url, **settings):
+    assert client.put("/providers/rss", json={"enabled": True}).status_code == 200
     response = client.post(
         "/subscriptions", json={"name": name, "url": url, **settings}
     )

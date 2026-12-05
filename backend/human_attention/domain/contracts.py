@@ -11,6 +11,10 @@ class SourceKind(StrEnum):
     ARXIV = "arxiv"
     TIMELINE = "wallpaper"
     RSS = "rss"
+    GOOGLE_NEWS = "google_news"
+    TELEGRAM = "telegram"
+    REDDIT = "reddit"
+    X = "x"
 
 
 class SourceConfig(BaseModel):
@@ -23,6 +27,12 @@ class SourceConfig(BaseModel):
     image_api: int = 3
     interval: int = 1800
     removed: bool = False
+    target: str = ""
+    mode: str = "account"
+    language: str = "en"
+    country: str = "US"
+    sort: str = "new"
+    time_filter: str = "day"
 
 
 class Source(BaseModel):
@@ -112,10 +122,21 @@ class Settings(BaseModel):
 
 
 class Subscription(BaseModel):
+    kind: SourceKind = SourceKind.RSS
     name: str = Field(min_length=1, max_length=100)
-    url: str = Field(max_length=2048)
+    url: str = Field(default="", max_length=2048)
     enabled: bool = True
     topics: str = Field(default="", max_length=300)
+    target: str = Field(default="", max_length=300)
+    mode: Literal["account", "search", "subreddit", "user"] = "account"
+    language: str = "en"
+    country: str = "US"
+    sort: Literal["new", "hot", "top", "controversial"] = "new"
+    time_filter: Literal["hour", "day", "week", "month", "year", "all"] = "day"
+
+
+class ProviderSettings(BaseModel):
+    enabled: bool
 
 
 class Refresh(BaseModel):

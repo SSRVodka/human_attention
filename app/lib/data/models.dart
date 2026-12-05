@@ -62,6 +62,7 @@ class SourceEntry {
       success = json['success'],
       error = json['error'],
       jobs = (json['jobs'] as List? ?? []).cast<Map<String, dynamic>>();
+  bool get subscription => !['github', 'arxiv', 'wallpaper'].contains(kind);
   final String id, kind;
   final Map<String, dynamic> config;
   final int count;
@@ -69,16 +70,36 @@ class SourceEntry {
   final List<Map<String, dynamic>> jobs;
 }
 
+class ProviderEntry {
+  ProviderEntry.fromJson(Map<String, dynamic> json)
+    : kind = json['kind'],
+      name = json['name'],
+      enabled = json['enabled'] == true,
+      ready = json['ready'] == true,
+      setup = json['setup'];
+  final String kind, name;
+  final bool enabled, ready;
+  final String? setup;
+}
+
 class ServerStatus {
   ServerStatus.fromJson(Map<String, dynamic> json)
     : sources = (json['sources'] as List? ?? [])
           .map((r) => SourceEntry.fromJson(Map<String, dynamic>.from(r)))
           .toList(),
+      providers = (json['providers'] as List? ?? [])
+          .map((r) => ProviderEntry.fromJson(Map<String, dynamic>.from(r)))
+          .toList(),
+      subscriptionOptions = Map<String, dynamic>.from(
+        json['subscription_options'] ?? {},
+      ),
       ai = json['ai'] ?? 'off',
       pending = json['pending_evaluations'] ?? 0,
       timezone = json['collection']?['timezone'] ?? '—',
       times = (json['collection']?['times'] as List? ?? []).cast<String>();
   final List<SourceEntry> sources;
+  final List<ProviderEntry> providers;
+  final Map<String, dynamic> subscriptionOptions;
   final String ai, timezone;
   final int pending;
   final List<String> times;

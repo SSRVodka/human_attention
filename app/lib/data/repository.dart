@@ -39,9 +39,17 @@ class Repository {
     Map<String, dynamic> config,
   ) async {
     await api.request(
-      '/${source.kind == 'rss' ? 'subscriptions' : 'sources'}/${source.id}',
+      '/${source.subscription ? 'subscriptions' : 'sources'}/${source.id}',
       method: 'PUT',
-      body: config,
+      body: {...config, if (source.subscription) 'kind': source.kind},
+    );
+  }
+
+  Future<void> setProvider(String kind, bool enabled) async {
+    await api.request(
+      '/providers/$kind',
+      method: 'PUT',
+      body: {'enabled': enabled},
     );
   }
 

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models.dart';
 import 'appearance.dart';
 import 'source_preferences.dart';
+import 'subscription_preferences.dart';
 import 'settings_controller.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -60,8 +61,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 "Collection: ${status?.timezone ?? '—'} · ${(status?.times ?? []).join(', ')}",
               ),
               const SizedBox(height: 16),
-              ...list.map(
-                (source) => Padding(
+              ...list.where((source) => !source.subscription).map(sourceCard),
+              for (final provider in status?.providers ?? <ProviderEntry>[])
+                Padding(
                   padding: const EdgeInsets.only(bottom: 16),
                   child: Card(
                     child: Padding(
@@ -73,78 +75,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  source.config['name'] ??
-                                      source.id.toString().toUpperCase(),
+                                  provider.name,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
-                                    letterSpacing: 1,
                                   ),
                                 ),
                               ),
                               Switch(
-                                value: source.config['enabled'],
-                                onChanged: (value) => updateSource(source, {
-                                  ...source.config,
-                                  'enabled': value,
-                                }),
+                                value: provider.enabled && provider.ready,
+                                onChanged: provider.ready
+                                    ? (value) => toggleProvider(provider, value)
+                                    : null,
                               ),
                             ],
                           ),
-                          if (source.config['url'] != null)
-                            Text(source.config['url']),
-                          Text(
-                            source.id == 'wallpaper' &&
-                                    source.config['topics'].toString().isEmpty
-                                ? 'All categories · random images'
-                                : source.config['topics'],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '${source.count} collected · scheduled or manual pulls',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            source.error ??
-                                (source.success == null
-                                    ? 'Waiting for first collection'
-                                    : 'Last collected: ${source.success.toString().replaceFirst('T', ' ').split('.').first}'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: source.error == null
-                                  ? null
-                                  : Theme.of(context).colorScheme.error,
+                          if (provider.setup != null) Text(provider.setup!),
+                          if (!provider.enabled && provider.ready)
+                            const Text(
+                              'Paused · subscriptions and saved articles are retained.',
                             ),
+                          ...list
+                              .where((source) => source.kind == provider.kind)
+                              .map(sourceCard),
+                          TextButton.icon(
+                            onPressed: () =>
+                                editSubscription(kind: provider.kind),
+                            icon: const Icon(Icons.add),
+                            label: Text('Add ${provider.name} subscription'),
                           ),
-                          if (source.error != null)
-                            Text(
-                              'Next retry: ${(source.jobs as List).map((j) => j['due']).join(', ')}',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          TextButton(
-                            onPressed: () => editSource(source),
-                            child: Text(
-                              source.config['url'] != null
-                                  ? 'Edit subscription'
-                                  : 'Edit interests',
-                            ),
-                          ),
-                          if (source.config['url'] != null)
-                            TextButton(
-                              onPressed: () => removeSubscription(source),
-                              child: const Text('Remove subscription'),
-                            ),
                         ],
                       ),
                     ),
                   ),
                 ),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => editSubscription(),
-                icon: const Icon(Icons.rss_feed),
-                label: const Text('Add RSS / Atom feed'),
-              ),
               const SizedBox(height: 12),
               const Text(
                 'MODEL',
@@ -171,6 +134,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget sourceCard(SourceEntry source) {
+    final config = source.config;
+    final enabled =
+        config['subscription_enabled'] ?? config['enabled'] ?? false;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      config['name'] ?? source.id.toUpperCase(),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Switch(
+                    value: enabled,
+                    onChanged: (value) =>
+                        updateSource(source, {...config, 'enabled': value}),
+                  ),
+                ],
+              ),
+              if (source.subscription)
+                Text(
+                  config['url'] == ''
+                      ? config['target'] ?? ''
+                      : config['url'] ?? '',
+                ),
+              Text(
+                source.kind == 'wallpaper' && (config['topics'] ?? '').isEmpty
+                    ? 'All categories · random images'
+                    : config['topics'] ?? '',
+              ),
+              Text(
+                '${source.count} collected · scheduled or manual pulls',
+                style: const TextStyle(fontSize: 12),
+              ),
+              Text(
+                source.error ??
+                    (source.success == null
+                        ? 'Waiting for first collection'
+                        : 'Last collected: ${source.success}'),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: source.error == null
+                      ? null
+                      : Theme.of(context).colorScheme.error,
+                ),
+              ),
+              Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => editSource(source),
+                    child: Text(
+                      source.subscription
+                          ? 'Edit subscription'
+                          : 'Edit interests',
+                    ),
+                  ),
+                  if (source.subscription)
+                    TextButton(
+                      onPressed: () => removeSubscription(source),
+                      child: const Text('Remove subscription'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> toggleProvider(ProviderEntry provider, bool enabled) async {
+    try {
+      await widget.controller.setProvider(provider.kind, enabled);
+    } catch (_) {
+      message(
+        'Could not update provider. Check server configuration and connection.',
+      );
+    }
+  }
+
   Future<void> updateSource(
     SourceEntry source,
     Map<String, dynamic> config,
@@ -183,8 +234,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> editSource(SourceEntry source) async {
-    if (source.config['url'] != null) {
-      await editSubscription(source);
+    if (source.subscription) {
+      await editSubscription(source: source, kind: source.kind);
       return;
     }
     try {
@@ -206,10 +257,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> editSubscription([SourceEntry? source]) async {
+  Future<void> editSubscription({
+    SourceEntry? source,
+    String kind = 'rss',
+  }) async {
     final config = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => RssPreferences(
+      builder: (_) => SubscriptionPreferences(
+        kind: kind,
+        options: status?.subscriptionOptions ?? const {},
         config: source == null
             ? const {}
             : Map<String, dynamic>.from(source.config),
@@ -224,7 +280,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await widget.controller.add(config);
     } catch (_) {
       message(
-        'Could not add feed. Check the URL and whether it is already subscribed.',
+        'Could not add subscription. Check its fields and whether it already exists.',
       );
     }
   }

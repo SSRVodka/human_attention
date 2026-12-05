@@ -27,6 +27,11 @@ class SettingsController extends ChangeNotifier {
     await load();
   }
 
+  Future<void> setProvider(String kind, bool enabled) async {
+    await repository.setProvider(kind, enabled);
+    await load();
+  }
+
   Future<void> add(Map<String, dynamic> config) async {
     await repository.addSubscription(config);
     await load();

@@ -1,5 +1,5 @@
 from pathlib import Path
-import os
+from .. import config as runtime
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -23,7 +23,7 @@ DEFAULTS = {
 
 def connect():
     return psycopg.connect(
-        os.getenv(
+        runtime.get(
             "DATABASE_URL",
             "postgresql://attention:attention-local@localhost:55432/attention",
         ),
@@ -40,3 +40,11 @@ def initialize():
                 "INSERT INTO sources(id,kind,config) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
                 (source, source, Jsonb(config)),
             )
+        from ..domain.providers import NAMES
+        from .subscriptions import synchronize
+
+        for kind in NAMES:
+            c.execute(
+                "INSERT INTO providers(kind) VALUES(%s) ON CONFLICT DO NOTHING", (kind,)
+            )
+            synchronize(c, kind)

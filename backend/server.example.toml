@@ -1,0 +1,22 @@
+# Copy to server.local.toml (ignored by Git), chmod 600, then restart API/workers.
+# Optional custom path: HUMAN_ATTENTION_CONFIG=/absolute/path/server.toml
+# Environment variables override these values. Subscriptions live in PostgreSQL.
+DATABASE_URL = "postgresql://attention:attention-local@localhost:55432/attention"
+COLLECTION_TIMEZONE = "Asia/Shanghai"
+COLLECTION_TIMES = "09:00,18:00"
+DAILY_SOURCE_LIMIT = 100
+MANUAL_SOURCE_BATCH = 10
+# Optional provider-specific limits, e.g. DAILY_SOURCE_LIMIT_TELEGRAM = 100
+AI_PROVIDER = "off"
+AI_MODEL = ""
+AI_BASE_URL = ""
+AI_API_KEY = ""
+AI_THRESHOLD = 0.5
+AI_INPUT_CHARS = 1800
+GITHUB_TOKEN = ""
+# Required for X. Configure locally; Apify actor runs can incur charges.
+APIFY_TOKEN = ""
+APIFY_ACTOR_ID = "altimis~scweet"
+APIFY_MAX_ITEMS = 100
+IMAGE_RUN_REQUEST_LIMIT = 10
+THUMBNAIL_CACHE_BYTES = 1073741824

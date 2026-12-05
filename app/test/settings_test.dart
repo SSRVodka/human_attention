@@ -1,0 +1,111 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:human_attention/data/api.dart';
+import 'package:human_attention/data/models.dart';
+import 'package:human_attention/data/repository.dart';
+import 'package:human_attention/features/settings/settings_controller.dart';
+import 'package:human_attention/features/settings/settings_screen.dart';
+import 'package:human_attention/features/settings/subscription_preferences.dart';
+import 'package:material_ui/material_ui.dart';
+
+class SettingsRepository extends Repository {
+  SettingsRepository() : super(Api());
+  @override
+  Future<ServerStatus> status() async => ServerStatus.fromJson({
+    'sources': [],
+    'providers': [
+      for (final kind in ['rss', 'google_news', 'telegram', 'reddit', 'x'])
+        {
+          'kind': kind,
+          'name': kind,
+          'enabled': false,
+          'ready': kind != 'x',
+          'setup': kind == 'x' ? 'Configure APIFY_TOKEN on the server.' : null,
+        },
+    ],
+  });
+}
+
+void main() {
+  testWidgets(
+    'empty providers remain configurable and missing X credentials disable its switch',
+    (tester) async {
+      final repository = SettingsRepository();
+      final controller = SettingsController(repository);
+      addTearDown(controller.dispose);
+      addTearDown(repository.dispose);
+      await controller.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              controller: controller,
+              onConnectionChanged: () async {},
+            ),
+          ),
+        ),
+      );
+      for (final kind in ['rss', 'google_news', 'telegram', 'reddit', 'x']) {
+        await tester.ensureVisible(find.text(kind));
+        await tester.pumpAndSettle();
+        final row = find
+            .ancestor(of: find.text(kind), matching: find.byType(Row))
+            .first;
+        final toggle = tester.widget<Switch>(
+          find.descendant(of: row, matching: find.byType(Switch)),
+        );
+        expect(toggle.value, false);
+        expect(toggle.onChanged == null, kind == 'x');
+      }
+      expect(find.text('Configure APIFY_TOKEN on the server.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'editing a paused Google News subscription retains its individual choice and locale',
+    (tester) async {
+      Map<String, dynamic>? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await showDialog<Map<String, dynamic>>(
+                    context: context,
+                    builder: (_) => const SubscriptionPreferences(
+                      kind: 'google_news',
+                      config: {
+                        'name': 'AI',
+                        'target': 'AI chips',
+                        'enabled': false,
+                        'subscription_enabled': true,
+                        'language': 'zh-CN',
+                        'country': 'CN',
+                      },
+                      options: {
+                        'languages': {'en': 'English', 'zh-CN': '简体中文'},
+                        'countries': {'US': 'United States', 'CN': 'China'},
+                      },
+                    ),
+                  );
+                },
+                child: const Text('Edit'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(2));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(result?['enabled'], true);
+      expect(result?['language'], 'zh-CN');
+      expect(result?['country'], 'CN');
+      expect(result?['target'], 'AI chips');
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

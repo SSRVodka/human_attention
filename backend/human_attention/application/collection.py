@@ -1,4 +1,4 @@
-import os
+from .. import config as runtime
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -10,16 +10,18 @@ from .retry import retry
 def config():
     times = sorted(
         set(
-            t.strip() for t in os.getenv("COLLECTION_TIMES", "").split(",") if t.strip()
+            t.strip()
+            for t in runtime.get("COLLECTION_TIMES", "").split(",")
+            if t.strip()
         )
     )
     for value in times:
         datetime.strptime(value, "%H:%M")
     return {
-        "timezone": os.getenv("COLLECTION_TIMEZONE", "Asia/Shanghai"),
+        "timezone": runtime.get("COLLECTION_TIMEZONE", "Asia/Shanghai"),
         "times": times,
-        "daily_limit": int(os.getenv("DAILY_SOURCE_LIMIT", "100")),
-        "manual_batch": int(os.getenv("MANUAL_SOURCE_BATCH", "10")),
+        "daily_limit": int(runtime.get("DAILY_SOURCE_LIMIT", "100")),
+        "manual_batch": int(runtime.get("MANUAL_SOURCE_BATCH", "10")),
     }
 
 
@@ -39,9 +41,9 @@ def authorize(request, kind, day):
         s["id"]: max(
             0,
             int(
-                os.getenv(
+                runtime.get(
                     f"{name}_{s['id'].upper()}",
-                    os.getenv(f"{name}_{s['kind'].upper()}", str(default)),
+                    runtime.get(f"{name}_{s['kind'].upper()}", str(default)),
                 )
             ),
         )
@@ -78,6 +80,13 @@ def collect_once(client):
             result = sources.fetch(run.source, run.cursor, client)
         except Exception as exc:
             failure = retry(exc, run.attempts)
+            if run.source.kind == "x":
+                failure = (
+                    failure[0].replace(
+                        "retry scheduled", "check Apify before manually retrying"
+                    ),
+                    failure[1],
+                )
     if run.source.kind == "wallpaper":
         run.staged = [
             r
@@ -100,4 +109,6 @@ def collect_once(client):
 def results(request):
     from ..adapters import ai
 
-    return store.results(request, ai.identity(), float(os.getenv("AI_THRESHOLD", ".5")))
+    return store.results(
+        request, ai.identity(), float(runtime.get("AI_THRESHOLD", ".5"))
+    )

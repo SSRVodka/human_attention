@@ -1,4 +1,4 @@
-import os
+from ... import config as runtime
 from datetime import datetime, timezone
 from .common import get, item
 
@@ -12,8 +12,8 @@ def fetch(source, operation, config, cursor, device, h):
     if cursor.get("before"):
         query += " created:<" + cursor["before"]
     headers = (
-        {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}
-        if os.getenv("GITHUB_TOKEN")
+        {"Authorization": "Bearer " + runtime.required("GITHUB_TOKEN")}
+        if runtime.get("GITHUB_TOKEN")
         else {}
     )
     raw = get(

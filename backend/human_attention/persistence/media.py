@@ -1,4 +1,4 @@
-import os
+from .. import config as runtime
 from contextlib import contextmanager
 from . import database as db
 from ..domain.contracts import ApplicationError
@@ -35,7 +35,7 @@ def get(key):
 
 
 def save(key, body=None, mime=None, error=None):
-    budget = max(1, int(os.getenv("THUMBNAIL_CACHE_BYTES", str(1024**3))))
+    budget = max(1, int(runtime.get("THUMBNAIL_CACHE_BYTES", str(1024**3))))
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730511)")
         if body is None or len(body) <= budget:

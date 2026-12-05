@@ -1,6 +1,6 @@
 """Short collection transactions. Network work never holds a database lock."""
 
-import os
+from .. import config as runtime
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
@@ -44,7 +44,7 @@ def allowance(c, run):
 
 def request_limit(kind):
     return (
-        max(1, int(os.getenv("IMAGE_RUN_REQUEST_LIMIT", "10")))
+        max(1, int(runtime.get("IMAGE_RUN_REQUEST_LIMIT", "10")))
         if kind == "wallpaper"
         else 5
     )
@@ -136,7 +136,8 @@ def finish(claim, result, failure, day):
                 "UPDATE collection_runs SET attempts=attempts+1,state=%s,error=%s,due=now()+%s*interval '1 second' WHERE id=%s",
                 (
                     "failed"
-                    if run["calls"] >= request_limit(claim.source.kind)
+                    if claim.source.kind == "x"
+                    or run["calls"] >= request_limit(claim.source.kind)
                     else "pending",
                     error,
                     delay,

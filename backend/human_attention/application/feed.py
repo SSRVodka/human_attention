@@ -1,4 +1,4 @@
-import os
+from .. import config as runtime
 from ..persistence import feed as store
 from ..adapters import ai, sources
 
@@ -7,7 +7,7 @@ def page(cursor=None):
     return store.page(
         cursor,
         ai.identity(),
-        float(os.getenv("AI_THRESHOLD", ".5")),
+        float(runtime.get("AI_THRESHOLD", ".5")),
         sources.image_exclusions(),
     )
 
@@ -16,7 +16,7 @@ def updates(since):
     return store.updates(
         since,
         ai.identity(),
-        float(os.getenv("AI_THRESHOLD", ".5")),
+        float(runtime.get("AI_THRESHOLD", ".5")),
         sources.image_exclusions(),
     )
 
