@@ -124,7 +124,11 @@ def settings(source, body):
     kind = store.get(source)["kind"]
     if kind in NAMES:
         raise ApplicationError(400, "Use subscription settings")
-    if kind != "wallpaper" and not body.topics.strip():
+    if (
+        kind != "wallpaper"
+        and not body.topics.strip()
+        and not (kind == "github" and body.trending)
+    ):
         raise ApplicationError(400, "Enter topics")
     if kind == "wallpaper" and (body.topics or body.category_how):
         catalog = options(source)

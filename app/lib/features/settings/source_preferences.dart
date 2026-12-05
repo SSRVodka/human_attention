@@ -21,6 +21,8 @@ class _SourcePreferencesState extends State<SourcePreferences> {
       .map((s) => s.trim())
       .where((s) => s.isNotEmpty)
       .toSet();
+  late bool trending = widget.config['trending'] == true;
+  late String trendingPeriod = widget.config['trending_period'] ?? 'daily';
   late String category = widget.config['topics'] ?? '';
   late String how = widget.config['category_how'] ?? '';
   late String mode = widget.config['query_mode'] == 'keywords'
@@ -71,12 +73,17 @@ class _SourcePreferencesState extends State<SourcePreferences> {
         ? !needsKey
         : paper && mode == 'categories'
         ? selected.isNotEmpty
-        : text.text.trim().isNotEmpty;
+        : (widget.source == 'github' && trending) ||
+              text.text.trim().isNotEmpty;
     return AlertDialog(
       title: Text(image ? 'Image preferences' : 'Edit ${widget.source}'),
       content: SizedBox(
         width: 440,
-        height: image ? 240 : 370,
+        height: image
+            ? 240
+            : widget.source == 'github'
+            ? 460
+            : 370,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -110,6 +117,34 @@ class _SourcePreferencesState extends State<SourcePreferences> {
                   ),
                 ),
             ] else ...[
+              if (widget.source == 'github') ...[
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('GitHub Trending'),
+                  subtitle: const Text(
+                    'Trending first; topics fill the remaining shared quota.',
+                  ),
+                  value: trending,
+                  onChanged: (value) => setState(() => trending = value),
+                ),
+                if (trending)
+                  DropdownButtonFormField<String>(
+                    initialValue: trendingPeriod,
+                    decoration: const InputDecoration(
+                      labelText: 'Trending period',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'daily', child: Text('Daily')),
+                      DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+                      DropdownMenuItem(
+                        value: 'monthly',
+                        child: Text('Monthly'),
+                      ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => trendingPeriod = value!),
+                  ),
+              ],
               if (paper)
                 SegmentedButton<String>(
                   segments: const [
@@ -214,6 +249,10 @@ class _SourcePreferencesState extends State<SourcePreferences> {
                       : text.text.trim(),
                   if (image) 'category_how': how,
                   if (paper) 'query_mode': mode,
+                  if (widget.source == 'github') ...{
+                    'trending': trending,
+                    'trending_period': trendingPeriod,
+                  },
                 })
               : null,
           child: const Text('Save'),

@@ -271,3 +271,94 @@ def test_apify_one_start_across_pending_claims_and_actor_format(monkeypatch):
     assert len(starts) == 1 and starts[0]["profile_urls"] == ["https://x.com/example"]
     assert not first.exhausted and not second.exhausted and final.exhausted
     assert final.items[0].id == "x_test:123" and final.items[0].text == "A & B"
+
+
+def test_github_trending_priority_shared_quota_and_buffer(monkeypatch):
+    client = TestClient(app)
+    settings = {
+        "enabled": True,
+        "topics": "rust",
+        "interval": 600,
+        "trending": True,
+        "trending_period": "weekly",
+    }
+    assert client.put("/sources/github", json=settings).status_code == 200
+    with db.connect() as c:
+        c.execute(
+            "UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'github'"
+        )
+    monkeypatch.setenv("MANUAL_SOURCE_BATCH", "3")
+    requests = []
+    trending_ids = [0, 1]
+
+    def respond(request):
+        requests.append(request.url.host)
+        if request.url.host == "github.com":
+            assert request.url.params["since"] == "weekly"
+            return httpx.Response(
+                200,
+                text="".join(
+                    f'<article class="Box-row"><h2><a href="/owner/repo{n}">Repo</a></h2><p>Trending</p><a href="/owner/repo{n}/stargazers">1,234</a><span itemprop="programmingLanguage">Rust</span></article>'
+                    for n in trending_ids
+                ),
+            )
+        assert request.url.params["q"] == "topic:rust stars:>100 archived:false"
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": n,
+                        "full_name": f"owner/repo{n}",
+                        "html_url": f"https://github.com/owner/repo{n}",
+                        "owner": {"login": "owner"},
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-12-06T00:00:00Z",
+                        "stargazers_count": 1234,
+                    }
+                    for n in range(40)
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        for run in ("first", "second"):
+            collection.authorize(run, "manual", collection.today())
+            for _ in range(10):
+                if not collection.collect_once(h):
+                    break
+            result = collection.results(run)
+            assert result["done"] and result["sources"][0]["collected"] == 3
+            trending_ids.append(100)
+    assert requests == ["github.com", "api.github.com", "github.com"]
+    with db.connect() as c:
+        rows = c.execute("SELECT data FROM items ORDER BY admitted,id").fetchall()
+    assert len(rows) == 6
+    assert {r["data"]["title"] for r in rows} == {
+        "owner/repo0",
+        "owner/repo1",
+        "owner/repo2",
+        "owner/repo3",
+        "owner/repo4",
+        "owner/repo100",
+    }
+    assert rows[0]["data"]["stars"] == 1234 and rows[0]["data"]["published"] is None
+    assert (
+        client.put("/sources/github", json={**settings, "topics": ""}).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/sources/github", json={**settings, "topics": "", "trending": False}
+        ).status_code
+        == 400
+    )
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, text="Unexpected page")
+        )
+    ) as h:
+        with pytest.raises(ValueError, match="Trending"):
+            sources.fetch(
+                Source(id="github", kind="github", config={"trending": True}), None, h
+            )

@@ -101,9 +101,22 @@ def claim(day):
             buffer["exhausted"] = False
             if source.kind != "rss":
                 buffer["cursor"] = None
+        trending = source.kind == "github" and source.config.trending
+        if trending and row["calls"] == 0:
+            cursor = dict(buffer["cursor"] or {})
+            cursor.pop("trending_done", None)
+            if cursor.pop("topics_exhausted", False):
+                cursor.pop("topic", None)
+                cursor.pop("page", None)
+            buffer.update(cursor=cursor, exhausted=False)
+            c.execute(
+                "UPDATE source_buffers SET cursor=%s,exhausted=false WHERE source=%s",
+                (Jsonb(cursor), source.id),
+            )
+        priority = trending and not (buffer["cursor"] or {}).get("trending_done")
         fetch = bool(
             allowance(c, row)
-            and not buffer["staged"]
+            and (priority or not buffer["staged"])
             and not buffer["exhausted"]
             and row["calls"] < request_limit(source.kind)
         )
@@ -167,6 +180,13 @@ def finish(claim, result, failure, day):
         staged = (
             [item.model_dump() for item in result.items] if result else claim.staged
         )
+        if (
+            result
+            and claim.source.kind == "github"
+            and claim.source.config.trending
+            and not (claim.cursor or {}).get("trending_done")
+        ):
+            staged += claim.staged
         cursor = result.cursor if result else claim.cursor
         exhausted = result.exhausted if result else claim.exhausted
         if result:

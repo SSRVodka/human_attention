@@ -6,6 +6,7 @@ import 'package:human_attention/features/settings/settings_controller.dart';
 import 'package:human_attention/features/settings/settings_screen.dart';
 import 'package:human_attention/features/settings/subscription_preferences.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:human_attention/features/settings/source_preferences.dart';
 
 class SettingsRepository extends Repository {
   SettingsRepository() : super(Api());
@@ -26,6 +27,61 @@ class SettingsRepository extends Repository {
 }
 
 void main() {
+  testWidgets('GitHub Trending permits empty topics and saves its period', (
+    tester,
+  ) async {
+    Map<String, dynamic>? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                saved = await showDialog<Map<String, dynamic>>(
+                  context: context,
+                  builder: (_) => const SourcePreferences(
+                    source: 'github',
+                    config: {'topics': '', 'enabled': true, 'interval': 600},
+                    options: {
+                      'suggestions': ['rust'],
+                    },
+                  ),
+                );
+              },
+              child: const Text('Configure'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Configure'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('GitHub Trending'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Weekly').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(saved!['trending'], true);
+    expect(saved!['trending_period'], 'weekly');
+    expect(saved!['topics'], '');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'empty providers remain configurable and missing X credentials disable its switch',
     (tester) async {

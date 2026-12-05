@@ -169,6 +169,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? config['target'] ?? ''
                       : config['url'] ?? '',
                 ),
+              if (source.kind == 'github' && config['trending'] == true)
+                Text(
+                  'Trending first · ${config['trending_period'] ?? 'daily'}',
+                ),
               Text(
                 source.kind == 'wallpaper' && (config['topics'] ?? '').isEmpty
                     ? 'All categories · random images'
@@ -205,6 +209,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Text(
                       source.subscription
                           ? 'Edit subscription'
+                          : source.kind == 'github'
+                          ? 'Edit discovery'
                           : 'Edit interests',
                     ),
                   ),

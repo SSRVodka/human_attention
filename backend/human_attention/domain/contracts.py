@@ -24,6 +24,8 @@ class SourceConfig(BaseModel):
     url: str = ""
     category_how: str = ""
     query_mode: str = "auto"
+    trending: bool = False
+    trending_period: str = "daily"
     image_api: int = 3
     interval: int = 1800
     removed: bool = False
@@ -106,6 +108,8 @@ class Settings(BaseModel):
     topics: str = Field(default="", max_length=300)
     category_how: str = ""
     query_mode: Literal["auto", "categories", "keywords"] = "auto"
+    trending: bool = False
+    trending_period: Literal["daily", "weekly", "monthly"] = "daily"
     image_api: int = 3
     interval: int = Field(ge=60, le=86400)
     account_id: str | None = None
