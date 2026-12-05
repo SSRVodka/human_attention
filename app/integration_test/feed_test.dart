@@ -51,6 +51,14 @@ void main() {
       Theme.of(tester.element(find.text('Appearance'))).brightness,
       Brightness.dark,
     );
+    await tester.ensureVisible(find.text('Custom color…'));
+    await tester.tap(find.text('Custom color…'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField), '247D89');
+    await tester.tap(find.text('Apply'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await restored.restore();
+    expect(restored.seed, const Color(0xff247d89));
     await tester.tap(find.text('Reset appearance'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);

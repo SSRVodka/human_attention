@@ -1,4 +1,7 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:human_attention/feed_order.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/appearance.dart';
@@ -14,10 +17,87 @@ void main() {
     await restored.restore();
     expect(restored.mode, ThemeMode.dark);
     expect(restored.accent, 'Purple');
+    await restored.update(customColor: const Color(0xff127faa));
+    await first.restore();
+    expect(first.accent, 'Custom');
+    expect(first.seed, const Color(0xff127faa));
     await restored.update(reset: true);
     await first.restore();
     expect(first.mode, ThemeMode.system);
     expect(first.accent, 'Terracotta');
+  });
+
+  test('new arrivals mix at the boundary without changing existing cards', () {
+    final existing = <Map<String, dynamic>>[
+      {'id': 'old', 'source': 'a', 'collection_day': '2026-12-05'},
+    ];
+    final incoming = <Map<String, dynamic>>[
+      for (var n = 0; n < 9; n++)
+        {
+          'id': '$n',
+          'source': ['a', 'b', 'c'][n % 3],
+          'collection_day': '2026-12-05',
+        },
+      existing.first,
+    ];
+    final mixed = mixNewCards(incoming, existing, random: Random(42));
+    expect(mixed.length, 9);
+    expect(mixed.last['source'], isNot('a'));
+    expect(existing.single['id'], 'old');
+    expect(mixed.map((r) => r['id']).toSet().length, 9);
+    final reverse = [existing.first, ...mixed.reversed];
+    for (var i = 1; i < reverse.length; i++) {
+      if (reverse[i]['source'] == reverse[i - 1]['source']) {
+        expect(
+          reverse.skip(i).every((r) => r['source'] == reverse[i]['source']),
+          isTrue,
+        );
+      }
+    }
+  });
+
+  testWidgets('picker previews validates cancels and applies HEX colors', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await appearance.update(reset: true);
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: AppearanceSettings())),
+    );
+    await tester.tap(find.text('Custom color…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'bad');
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField), '123ABC');
+    await tester.pump();
+    expect(find.text('Light preview'), findsOneWidget);
+    expect(find.text('Dark preview'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(appearance.accent, 'Terracotta');
+    await tester.tap(find.text('Custom color…'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('accentPalette'))),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isNot('BC5032'),
+    );
+    await tester.enterText(find.byType(TextField), '123ABC');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(appearance.seed, const Color(0xff123abc));
+    final restored = Appearance();
+    await restored.restore();
+    expect(restored.seed, const Color(0xff123abc));
   });
 
   testWidgets('waterfall uses shortest column and adapts to phone width', (

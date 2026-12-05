@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'appearance.dart';
+import 'feed_order.dart';
 import 'waterfall.dart';
 
 Future<void> main() async {
@@ -50,7 +51,7 @@ class AttentionApp extends StatelessWidget {
   Widget build(BuildContext context) {
     ThemeData theme(Brightness brightness) => ThemeData(
       colorScheme: ColorScheme.fromSeed(
-        seedColor: Appearance.accents[appearance.accent]!,
+        seedColor: appearance.seed,
         brightness: brightness,
       ),
       scaffoldBackgroundColor: brightness == Brightness.light
@@ -468,11 +469,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         '/updates?since=${Uri.encodeComponent(watermark!)}',
       );
       if (!mounted) return;
-      final known = items.map((r) => r['id']).toSet();
-      final added = (data['items'] as List)
-          .cast<Map<String, dynamic>>()
-          .where((r) => !known.contains(r['id']))
-          .toList();
+      final added = mixNewCards(
+        (data['items'] as List).cast<Map<String, dynamic>>(),
+        items,
+      );
       final oldAnchor = scroll.hasClients && scroll.offset > 20 ? anchor : null;
       setState(() {
         watermark = data['watermark'];

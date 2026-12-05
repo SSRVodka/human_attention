@@ -1,6 +1,8 @@
 import base64
 import json
 import os
+import random
+from collections import defaultdict
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
@@ -23,6 +25,28 @@ def decode(cursor):
         raise HTTPException(400, "Invalid feed cursor")
 
 
+def mix(rows, seed, previous=None):
+    """Randomize within days, avoiding the preceding source whenever possible."""
+    rng = random.Random(str(seed))
+    days = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        days[row['collection_day']][row['source']].append(row)
+    result = []
+    for day in sorted(days, key=lambda d: str(d or ''), reverse=True):
+        groups = days[day]
+        for group in groups.values():
+            rng.shuffle(group)
+        last = previous['source'] if previous and str(previous['collection_day'] or '') == str(day or '') else None
+        while groups:
+            choices = [source for source in groups if source != last] or list(groups)
+            source = rng.choice(choices)
+            result.append(groups[source].pop())
+            last = source
+            if not groups[source]:
+                del groups[source]
+    return result
+
+
 def page(cursor=None):
     model = models.identity()
     with db.connect() as c:
@@ -40,14 +64,22 @@ def page(cursor=None):
             return existing["payload"]
         if position and not c.execute("SELECT 1 FROM pages WHERE session=%s AND position=%s", (session, position - 1)).fetchone():
             raise HTTPException(400, "Cursor is ahead of this session")
-        rows = c.execute("""SELECT i.*,e.result FROM items i JOIN sources s ON s.id=i.source
+        rows = c.execute("""WITH candidates AS (SELECT i.*,e.result,
+          row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY md5(i.id || %s)) rank
+          FROM items i JOIN sources s ON s.id=i.source
           LEFT JOIN evaluations e ON e.item=i.id AND e.hash=i.hash AND e.profile=i.profile AND e.model=%s
           WHERE (s.config->>'enabled')::boolean AND i.profile=s.version AND NOT i.disliked
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id)
           AND (%s='off' OR i.data->>'kind'='image' OR (e.result->>'relevance')::float >= %s)
-          ORDER BY i.collection_day DESC NULLS LAST,i.batch DESC NULLS LAST,i.id
-          LIMIT 21""", (model, session, model, float(os.getenv("AI_THRESHOLD", ".5")))).fetchall()
-        picked = rows[:20]
+          ) SELECT * FROM candidates WHERE rank<=21
+          ORDER BY collection_day DESC NULLS LAST,source,rank
+          LIMIT (SELECT 21*count(*) FROM sources)""", (str(session), model, session, model, float(os.getenv("AI_THRESHOLD", ".5")))).fetchall()
+        previous = None
+        if position:
+            payload = c.execute('SELECT payload FROM pages WHERE session=%s AND position=%s', (session, position - 1)).fetchone()['payload']
+            if payload['items']:
+                previous = payload['items'][-1]
+        picked = mix(rows, f'{session}:{position}', previous)[:20]
         for row in picked:
             c.execute("INSERT INTO deliveries(session,item) VALUES(%s,%s)", (session, row["id"]))
         cards = [card(r) for r in picked]

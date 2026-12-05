@@ -40,7 +40,11 @@ def test_stable_pages_concurrent_retry_and_exhaustion():
     third = feed.page(retries[0]["cursor"])
     cards = first["items"] + retries[0]["items"] + third["items"]
     assert len(cards) == len({r["id"] for r in cards}) == 60
-    assert sum(r["kind"] == "image" for r in first["items"]) <= 4
+    assert len({r['source'] for r in first['items']}) == 3
+    for n, row in enumerate(cards[1:], 1):
+        if row['source'] == cards[n-1]['source']:
+            assert all(r['source'] == row['source'] for r in cards[n:])
+    assert [r['id'] for r in feed.page()['items']] != [r['id'] for r in first['items']]
     assert feed.page(third["cursor"])["exhausted"]
     assert feed.page(first["cursor"]) == retries[0]
 
@@ -218,3 +222,22 @@ def test_async_ai_visibility_updates_keep_day(monkeypatch):
     monkeypatch.setattr(models, 'evaluate', lambda *args: {'relevance': .1, 'labels': []})
     worker.evaluate_once(None)
     assert collection.results('ai')['sources'][0]['filtered'] == 1
+
+
+def test_mixing_respects_days_single_source_and_updates():
+    from datetime import date, datetime, timezone
+    seed(12)
+    since = datetime.now(timezone.utc)
+    with db.connect() as c:
+        c.execute("UPDATE items SET collection_day='2026-12-05',admitted=clock_timestamp() WHERE source<>'arxiv'")
+        c.execute("UPDATE items SET collection_day='2026-12-04',admitted=clock_timestamp() WHERE source='arxiv'")
+    cards = feed.page()['items']
+    assert [r['collection_day'] for r in cards] == sorted([r['collection_day'] for r in cards], reverse=True)
+    assert len({r['source'] for r in cards[:8]}) == 2
+    assert all(r['source'] == 'arxiv' for r in cards[8:])
+    assert len(feed.updates(since)['items']) == 12
+    rows = [{'id': str(i), 'source': s, 'collection_day': date(2026,12,5)}
+            for i,s in enumerate(['a','a','b','b','c','c'])]
+    mixed = feed.mix(rows, 'stable', {'source':'a','collection_day':'2026-12-05'})
+    assert mixed[0]['source'] != 'a'
+    assert mixed == feed.mix(rows, 'stable', {'source':'a','collection_day':'2026-12-05'})
