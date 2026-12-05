@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:human_attention/data/models.dart';
+import 'package:human_attention/features/feed/content_card.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:human_attention/features/feed/feed_order.dart';
@@ -11,6 +12,47 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('GitHub stars align with the right edge of the header', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    for (final width in [360.0, 600.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: ContentCard(
+                row: FeedItem.fromJson({
+                  'id': 'repo',
+                  'source': 'github',
+                  'kind': 'repository',
+                  'title': 'Repository',
+                  'stars': 1234567,
+                }),
+                thumbnail: '',
+                scroll: scroll,
+                viewport: GlobalKey(),
+                downloading: false,
+                onOpen: () {},
+                onDownload: () {},
+                onFeedback: (_, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final stars = find.text('★ 1234567');
+      final header = find.ancestor(of: stars, matching: find.byType(Row)).first;
+      expect(
+        tester.getRect(stars).right,
+        closeTo(tester.getRect(header).right, 0.1),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
   test('appearance survives a new controller and resets locally', () async {
     SharedPreferences.setMockInitialValues({});
     final first = Appearance();

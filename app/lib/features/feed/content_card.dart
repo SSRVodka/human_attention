@@ -74,7 +74,7 @@ class ContentCard extends StatelessWidget {
                       color: accent,
                     ),
                     const SizedBox(width: 7),
-                    Flexible(
+                    Expanded(
                       child: Text(
                         image
                             ? 'OUTSIDE'
@@ -91,7 +91,7 @@ class ContentCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     if (repo)
                       Text(
                         '★ ${row.stars}',
