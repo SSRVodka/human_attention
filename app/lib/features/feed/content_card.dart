@@ -104,6 +104,13 @@ class ContentCard extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                    if (row.relevance != null) ...[
+                      if (repo) const SizedBox(width: 8),
+                      Text(
+                        'Quality ${row.relevance!.round()}/100',
+                        style: TextStyle(fontSize: 11, color: colors.primary),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 13),
@@ -146,29 +153,31 @@ class ContentCard extends StatelessWidget {
                 ],
                 Padding(
                   padding: const EdgeInsets.only(top: 13),
-                  child: Text(
-                    [
-                      if (row.language.isNotEmpty) row.language,
-                      row.author,
-                      if (row.published != null)
-                        row.published.toString().split('T').first,
-                    ].where((e) => e.toString().isNotEmpty).join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: DefaultTextStyle(
                     style: TextStyle(
                       fontSize: 11,
                       color: colors.onSurfaceVariant,
                     ),
-                  ),
-                ),
-                if (row.relevance != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      'Quality ${row.relevance!.round()}/100',
-                      style: TextStyle(fontSize: 11, color: colors.primary),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            [
+                              if (row.language.isNotEmpty) row.language,
+                              row.author,
+                            ].where((value) => value.isNotEmpty).join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (row.published != null) ...[
+                          const SizedBox(width: 12),
+                          Text(row.published.toString().split('T').first),
+                        ],
+                      ],
                     ),
                   ),
+                ),
               ],
             ),
           ),

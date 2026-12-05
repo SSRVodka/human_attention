@@ -70,6 +70,8 @@ void main() {
                     'id': 'paper',
                     'source': 'arxiv',
                     'category': 'literature',
+                    'author': 'A very long author name, ' * 20,
+                    'published': '2026-12-06T00:00:00Z',
                     'text': 'Original abstract. ' * 30,
                     'evaluation': {
                       'quality': 80,
@@ -115,6 +117,23 @@ void main() {
 
       expect(find.text('AI summary.'), findsOneWidget);
       expect(find.text('Quality 80/100'), findsOneWidget);
+      final quality = find.text('Quality 80/100');
+      final header = find
+          .ancestor(of: quality, matching: find.byType(Row))
+          .first;
+      expect(
+        tester.getRect(quality).right,
+        closeTo(tester.getRect(header).right, .1),
+      );
+      final date = find.text('2026-12-06');
+      final author = find.text('A very long author name, ' * 20);
+      expect(tester.getRect(author).right, lessThan(tester.getRect(date).left));
+      expect(tester.widget<Text>(author).overflow, TextOverflow.ellipsis);
+      expect(
+        tester.getRect(date).right,
+        closeTo(tester.getRect(header).right, .1),
+      );
+
       await tester.tap(find.text('Expand abstract'));
       await tester.pump();
       expect(find.text('Collapse abstract'), findsOneWidget);
