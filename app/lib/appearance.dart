@@ -5,6 +5,7 @@ class Appearance extends ChangeNotifier {
   ThemeMode mode = ThemeMode.system;
   String accent = 'Terracotta';
   Color? custom;
+  bool timelineVisible = true;
   Color get seed => accent == 'Custom' ? custom! : accents[accent]!;
   static const accents = {
     'Terracotta': Color(0xffbc5032),
@@ -18,6 +19,7 @@ class Appearance extends ChangeNotifier {
       (m) => m.name == prefs.getString('theme'),
       orElse: () => ThemeMode.system,
     );
+    timelineVisible = prefs.getBool('timelineVisible') ?? true;
     final stored = prefs.getString('accent');
     final rgb = prefs.getInt('customAccent');
     custom = rgb == null ? null : Color(0xff000000 | (rgb & 0xffffff));
@@ -27,6 +29,13 @@ class Appearance extends ChangeNotifier {
         ? stored!
         : 'Terracotta';
     notifyListeners();
+  }
+
+  Future<void> updateTimeline(bool visible) async {
+    timelineVisible = visible;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('timelineVisible', visible);
   }
 
   Future<void> update({

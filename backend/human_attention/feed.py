@@ -7,7 +7,7 @@ from collections import defaultdict
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from . import db, models
+from . import db, models, sources
 
 
 def encode(session, position):
@@ -69,11 +69,13 @@ def page(cursor=None):
           FROM items i JOIN sources s ON s.id=i.source
           LEFT JOIN evaluations e ON e.item=i.id AND e.hash=i.hash AND e.profile=i.profile AND e.model=%s
           WHERE (s.config->>'enabled')::boolean AND i.profile=s.version AND NOT i.disliked
+          AND (i.source<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+               AND COALESCE(i.data->>'image','') !~* %s))
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id)
           AND (%s='off' OR i.data->>'kind'='image' OR (e.result->>'relevance')::float >= %s)
           ) SELECT * FROM candidates WHERE rank<=21
           ORDER BY collection_day DESC NULLS LAST,source,rank
-          LIMIT (SELECT 21*count(*) FROM sources)""", (str(session), model, session, model, float(os.getenv("AI_THRESHOLD", ".5")))).fetchall()
+          LIMIT (SELECT 21*count(*) FROM sources)""", (str(session), model, *sources.image_exclusions(), session, model, float(os.getenv("AI_THRESHOLD", ".5")))).fetchall()
         previous = None
         if position:
             payload = c.execute('SELECT payload FROM pages WHERE session=%s AND position=%s', (session, position - 1)).fetchone()['payload']
@@ -106,8 +108,10 @@ def updates(since):
         rows = c.execute("""SELECT i.*,e.result FROM items i JOIN sources s ON s.id=i.source
           LEFT JOIN evaluations e ON e.item=i.id AND e.hash=i.hash AND e.profile=i.profile AND e.model=%s
           WHERE (s.config->>'enabled')::boolean AND i.profile=s.version AND NOT i.disliked
+          AND (i.source<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+               AND COALESCE(i.data->>'image','') !~* %s))
           AND (i.admitted>=%s OR e.completed>=%s)
           AND (%s='off' OR i.data->>'kind'='image' OR (e.result->>'relevance')::float >= %s)
           ORDER BY i.collection_day DESC NULLS LAST,i.batch DESC NULLS LAST,i.id""",
-          (model, since, since, model, float(os.getenv('AI_THRESHOLD', '.5')))).fetchall()
+          (model, *sources.image_exclusions(), since, since, model, float(os.getenv('AI_THRESHOLD', '.5')))).fetchall()
         return {'items': [card(r) for r in rows], 'watermark': stamp.isoformat()}

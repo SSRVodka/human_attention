@@ -296,3 +296,21 @@ def test_image_default_migration_and_bounded_random_requests(monkeypatch):
     drain()
     result = collection.results('images')['sources'][0]
     assert result['calls'] == 10 and result['collected'] == 1 and result['state'] == 'exhausted'
+
+
+def test_excluded_images_do_not_enter_feed_or_consume_quota(monkeypatch):
+    assert not sources.image_allowed('unsplash','https://healthy.example/image.webp')
+    assert not sources.image_allowed('pixabay','https://p.ananas.chaoxing.com/image.webp')
+    assert sources.image_allowed('pixabay','https://healthy.example/image.webp')
+    seed(6)
+    with db.connect() as c:
+        c.execute("UPDATE items SET data=data || %s WHERE source='wallpaper'", (Jsonb({'image':'https://p.ananas.chaoxing.com/failed.jpg'}),))
+        c.execute("UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'wallpaper'")
+    assert feed.page()['items'] == []
+    rejected = sources.item('wallpaper','bad','image','Bad','https://example.org/bad', image='https://p.ananas.chaoxing.com/bad.jpg')
+    accepted = sources.item('wallpaper','good','image','Good','https://example.org/good', image='https://healthy.example/good.jpg',image_provider='pixabay')
+    monkeypatch.setattr(sources,'fetch',lambda *args:([rejected,accepted],None,True))
+    collection.authorize('filtered-images','manual',collection.today())
+    drain()
+    assert collection.results('filtered-images')['sources'][0]['collected'] == 1
+    assert [r['id'] for r in feed.page()['items']] == ['wallpaper:good']

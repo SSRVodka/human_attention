@@ -18,8 +18,15 @@ void main() {
     }
     expect(find.text('Open source'), findsWidgets);
     expect(find.text('AI off'), findsOneWidget);
-    await tester.ensureVisible(find.byTooltip('Save').first);
-    await tester.tap(find.byTooltip('Save').first);
+    final savedKey = tester
+        .widget<IconButton>(
+          find
+              .byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Save')
+              .first,
+        )
+        .key!;
+    await tester.ensureVisible(find.byKey(savedKey));
+    await tester.tap(find.byKey(savedKey));
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(seconds: 1));
     await tester.tap(find.text('Saved').first);
@@ -28,7 +35,8 @@ void main() {
     await tester.pump();
     expect(find.text('Worth coming back to.'), findsOneWidget);
     expect(find.byTooltip('Unsave'), findsWidgets);
-    await tester.tap(find.byTooltip('Unsave').first);
+    await tester.ensureVisible(find.byKey(savedKey));
+    await tester.tap(find.byKey(savedKey));
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Settings').first);
     await tester.pump(const Duration(seconds: 1));

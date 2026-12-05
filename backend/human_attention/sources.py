@@ -14,6 +14,18 @@ import httpx
 CAPABILITIES = {"github": ["latest", "history", "search"], "arxiv": ["latest", "history", "search"], "wallpaper": ["random"]}
 
 
+def image_exclusions():
+    providers = [s.strip() for s in os.getenv("IMAGE_EXCLUDED_PROVIDERS", "unsplash,wallhaven,bizhi1").split(',') if s.strip()]
+    hosts = [s.strip().lower() for s in os.getenv("IMAGE_EXCLUDED_HOSTS", "p.ananas.chaoxing.com").split(',') if s.strip()]
+    pattern = r'^https?://(' + '|'.join(re.escape(h) for h in hosts) + r')(:[0-9]+)?/' if hosts else 'a^'
+    return providers, pattern
+
+
+def image_allowed(provider, url):
+    providers, pattern = image_exclusions()
+    return provider not in providers and re.search(pattern, url, re.I) is None
+
+
 def client():
     return httpx.Client(timeout=30, follow_redirects=True, headers={"User-Agent": "AttentionApp/0.1 personal reader"})
 
@@ -94,7 +106,7 @@ def fetch(source, operation, config, cursor, device, h):
     data = [item(source, r["id"], "image", r.get("title") or (r.get("topic") or "").strip(",").replace(",,", " · ") or "A moment outside",
                  r.get("srcurl") or "https://gallery.timeline.ink/rand", r.get("story") or "", r.get("copyright") or "", None,
                  image=r["thumburl"], original=r.get("imgurl") or r.get("srcurl"), width=r["width"], height=r["height"],
-                 external_id=r["id"], image_provider=provider) for r in rows if not r.get("extend") and r.get("thumburl")]
+                 external_id=r["id"], image_provider=r.get("rawprovider") or provider) for r in rows if not r.get("extend") and r.get("thumburl") and image_allowed(r.get("rawprovider") or provider, r["thumburl"])]
     for row in data:
         if row["url"] == "https://gallery.timeline.ink/rand":
             row["url"] += "#" + str(row["external_id"])

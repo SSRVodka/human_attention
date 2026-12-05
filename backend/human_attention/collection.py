@@ -94,6 +94,8 @@ def collect_once(h):
         added = 0
         while staged and added < left:
             row = staged.pop(0)
+            if source == 'wallpaper' and not sources.image_allowed(row.get('image_provider', ''), row.get('image', '')):
+                continue
             inserted = c.execute('''INSERT INTO items(id,source,url,data,hash,profile,published,discovery,collection_day,admitted,batch)
               VALUES(%s,%s,%s,%s,%s,%s,%s,true,%s,now(),%s) ON CONFLICT(url) DO UPDATE SET
               data=jsonb_set(EXCLUDED.data,'{id}',to_jsonb(items.id)),hash=EXCLUDED.hash,profile=EXCLUDED.profile,

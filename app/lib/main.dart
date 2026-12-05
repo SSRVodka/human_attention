@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'appearance.dart';
+import 'source_preferences.dart';
+import 'timeline_rail.dart';
 import 'feed_order.dart';
 import 'waterfall.dart';
 
@@ -75,13 +77,14 @@ class AttentionApp extends StatelessWidget {
 }
 
 class FeedScreen extends StatefulWidget {
-  const FeedScreen({super.key});
+  const FeedScreen({super.key, this.api});
+  final Api? api;
   @override
   State<FeedScreen> createState() => _FeedScreenState();
 }
 
 class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
-  final api = Api();
+  late final api = widget.api ?? Api();
   final scroll = ScrollController();
   final viewport = GlobalKey();
   final keys = <String, GlobalKey>{};
@@ -375,10 +378,29 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             style: const TextStyle(fontSize: 11),
                           ),
                         ),
+                        if (tab == 0 &&
+                            MediaQuery.sizeOf(context).width >= 1100)
+                          IconButton(
+                            tooltip: appearance.timelineVisible
+                                ? 'Hide timeline'
+                                : 'Show timeline',
+                            icon: Icon(
+                              appearance.timelineVisible
+                                  ? Icons.view_sidebar_outlined
+                                  : Icons.view_sidebar,
+                            ),
+                            onPressed: () {
+                              final savedAnchor = anchor;
+                              setState(() {
+                                appearance.updateTimeline(
+                                  !appearance.timelineVisible,
+                                );
+                              });
+                              restoreAnchor(savedAnchor);
+                            },
+                          ),
                         IconButton(
-                          tooltip: tab == 0
-                              ? 'Fetch more for today'
-                              : 'Refresh',
+                          tooltip: 'Refresh',
                           onPressed: refreshing
                               ? null
                               : () {
@@ -389,7 +411,15 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                     switchTab(tab);
                                   }
                                 },
-                          icon: const Icon(Icons.refresh, size: 21),
+                          icon: refreshing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh, size: 21),
                         ),
                       ],
                     ),
@@ -523,7 +553,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       refreshId = null;
     } catch (_) {
       message(
-        'Collection status unavailable. Tap Fetch more to retry the same request.',
+        'Collection status unavailable. Pull to refresh or use Refresh to retry the same request.',
       );
     } finally {
       if (mounted) setState(() => refreshing = false);
@@ -564,50 +594,18 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         final wide = constraints.maxWidth >= 1000;
         return Row(
           children: [
-            if (wide && tab == 0)
-              SizedBox(
-                width: 145,
-                child: ListView(
-                  padding: const EdgeInsets.all(12),
-                  children: [
-                    const Text(
-                      'COLLECTION',
-                      style: TextStyle(fontSize: 10, letterSpacing: 1),
-                    ),
-                    const SizedBox(height: 16),
-                    for (final day in days)
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border(
-                            left: BorderSide(
-                              width: 2,
-                              color: day == selectedDay
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Theme.of(context)
-                                        .colorScheme
-                                        .outlineVariant,
-                            ),
-                          ),
-                        ),
-                        child: TextButton(
-                          onPressed: () => jumpToDay(day),
-                          child: Text(
-                            day,
-                            style: TextStyle(
-                              fontWeight: day == selectedDay
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+            if (wide && tab == 0 && appearance.timelineVisible)
+              TimelineRail(
+                days: days,
+                selected: selectedDay,
+                onSelect: jumpToDay,
               ),
             Expanded(
               child: Column(
                 children: [
-                  if (!wide && days.isNotEmpty && tab == 0)
+                  if ((!wide || !appearance.timelineVisible) &&
+                      days.isNotEmpty &&
+                      tab == 0)
                     DropdownButton<String>(
                       value: days.contains(selectedDay)
                           ? selectedDay
@@ -631,94 +629,83 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       child: Text('$newItems new items · Back to top'),
                     ),
                   Expanded(
-                    child: SingleChildScrollView(
-                      controller: tab == 0 ? scroll : null,
-                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            tab == 0
-                                ? 'A little more perspective.'
-                                : 'Worth coming back to.',
-                            style: const TextStyle(
-                              fontSize: 30,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -1,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Ideas, useful tools, and a moment outside.',
-                          ),
-                          if (tab == 0)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 16,
-                                ),
-                                child: FilledButton.tonalIcon(
-                                  onPressed: refreshing ? null : fetchMore,
-                                  icon: refreshing
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.add),
-                                  label: Text(
-                                    refreshing
-                                        ? 'Collecting…'
-                                        : 'Fetch more for today',
-                                  ),
-                                ),
-                              ),
-                            ),
-                          for (final day in days) ...[
-                            Padding(
-                              key: tab == 0
-                                  ? dayKeys.putIfAbsent(day, () => GlobalKey())
-                                  : null,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: Text(
-                                day,
+                    child: RefreshIndicator(
+                      onRefresh: tab == 0 ? fetchMore : () => switchTab(1),
+                      child: SizedBox.expand(
+                        child: SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          controller: tab == 0 ? scroll : null,
+                          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                tab == 0
+                                    ? 'A little more perspective.'
+                                    : 'Worth coming back to.',
                                 style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -1,
                                 ),
                               ),
-                            ),
-                            Waterfall(
-                              children: groups[day]!.map(contentCard).toList(),
-                            ),
-                          ],
-                          const SizedBox(height: 24),
-                          if (tab == 0 && busy)
-                            const Center(child: CircularProgressIndicator()),
-                          if (tab == 0 && !busy) ...[
-                            Text(
-                              error ??
-                                  (exhausted
-                                      ? 'You’re caught up with the stored collection.'
-                                      : 'More collected items available.'),
-                              textAlign: TextAlign.center,
-                            ),
-                            if (!exhausted || error != null)
-                              Center(
-                                child: TextButton(
-                                  onPressed: load,
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Ideas, useful tools, and a moment outside.',
+                              ),
+                              for (final day in days) ...[
+                                Padding(
+                                  key: tab == 0
+                                      ? dayKeys.putIfAbsent(
+                                          day,
+                                          () => GlobalKey(),
+                                        )
+                                      : null,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 16,
+                                  ),
                                   child: Text(
-                                    error != null
-                                        ? 'Retry'
-                                        : 'Load older items',
+                                    day,
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ],
+                                Waterfall(
+                                  children: groups[day]!
+                                      .map(contentCard)
+                                      .toList(),
+                                ),
+                              ],
+                              const SizedBox(height: 24),
+                              if (tab == 0 && busy)
+                                const Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              if (tab == 0 && !busy) ...[
+                                Text(
+                                  error ??
+                                      (exhausted
+                                          ? 'You’re caught up with the stored collection.'
+                                          : 'More collected items available.'),
+                                  textAlign: TextAlign.center,
+                                ),
+                                if (!exhausted || error != null)
+                                  Center(
+                                    child: TextButton(
+                                      onPressed: load,
+                                      child: Text(
+                                        error != null
+                                            ? 'Retry'
+                                            : 'Load older items',
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -932,6 +919,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 IconButton(
+                  key: ValueKey('save-${row['id']}'),
                   tooltip: row['saved'] == true ? 'Unsave' : 'Save',
                   onPressed: () =>
                       feedback(row, 'saved', !(row['saved'] == true)),
@@ -1006,7 +994,14 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
-                          Text(source['config']['topics']),
+                          Text(
+                            source['id'] == 'wallpaper' &&
+                                    source['config']['topics']
+                                        .toString()
+                                        .isEmpty
+                                ? 'All categories · random images'
+                                : source['config']['topics'],
+                          ),
                           const SizedBox(height: 8),
                           Text(
                             '${source['count']} collected · scheduled or manual pulls',
@@ -1080,45 +1075,23 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   }
 
   Future<void> editSource(dynamic source) async {
-    final topics = TextEditingController(text: source['config']['topics']);
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Edit ${source['id']}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: topics,
-              decoration: const InputDecoration(
-                labelText: 'Topics, separated by commas',
-              ),
-            ),
-          ],
+    try {
+      final options = await api.request('/sources/${source['id']}/options');
+      if (!mounted) return;
+      final config = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (_) => SourcePreferences(
+          source: source['id'],
+          config: Map<String, dynamic>.from(source['config']),
+          options: options,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (accepted == true) {
-      if (topics.text.trim().isEmpty) {
-        message('Enter at least one topic.');
-      } else {
-        await updateSource(source, {
-          ...source['config'],
-          'topics': topics.text.trim(),
-        });
-      }
+      );
+      if (config != null) await updateSource(source, config);
+    } catch (_) {
+      message(
+        'Could not load source choices. Check the connection and try again.',
+      );
     }
-    topics.dispose();
   }
 
   Future<void> editConnection() async {
