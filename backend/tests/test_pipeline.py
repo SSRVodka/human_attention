@@ -19,6 +19,7 @@ def database(monkeypatch):
         c.execute("TRUNCATE sources CASCADE")
         c.execute("TRUNCATE sessions CASCADE")
         c.execute("TRUNCATE collection_requests")
+        c.execute("TRUNCATE thumbnail_cache")
     db.initialize()
 
 
@@ -248,16 +249,16 @@ def test_random_images_use_aggregate_no_filters_or_original_requests(monkeypatch
     requests = []
     def respond(request):
         requests.append(request)
-        return httpx.Response(200, json={'status':1, 'data': {'id':'image-one','title':'Image',
+        return httpx.Response(200, json={'status':1, 'data': [{'id':'image-one','no':80,'title':'Image',
             'thumburl':'https://example.org/thumbnail.webp','imgurl':'https://example.org/original.jpg',
-            'width':800,'height':1200}})
+            'width':800,'height':1200}]})
     with httpx.Client(transport=httpx.MockTransport(respond)) as h:
         rows, cursor, exhausted = sources.fetch('wallpaper','random',db.DEFAULTS['wallpaper'],None,'device',h)
-    assert len(requests) == 1 and requests[0].url.path == '/snakemobile/random'
-    assert 'catehow' not in requests[0].url.params and 'catewhat' not in requests[0].url.params
-    assert 'Timeline-Client' not in requests[0].headers
+    assert len(requests) == 1 and requests[0].url.path == '/snakemobile/v4'
+    assert requests[0].url.params['catehow'] == requests[0].url.params['catewhat'] == ''
+    assert requests[0].headers['Timeline-Client'] == 'timelineweb'
     assert rows[0]['image'].endswith('thumbnail.webp') and rows[0]['height'] == 1200
-    assert cursor is None and not exhausted
+    assert cursor['no'] == 79 and not exhausted
 
 
 def test_image_categories_validation_and_authorized_query(monkeypatch):
@@ -266,7 +267,7 @@ def test_image_categories_validation_and_authorized_query(monkeypatch):
     client = TestClient(app)
     config = {**db.DEFAULTS['wallpaper'],'topics':'landscape','category_how':'photography'}
     monkeypatch.delenv('TIMELINE_CLIENT_KEY',raising=False)
-    assert client.put('/sources/wallpaper',json=config).status_code == 400
+    assert client.put('/sources/wallpaper',json=config).status_code == 200
     monkeypatch.setenv('TIMELINE_CLIENT_KEY','fixture-key')
     assert client.put('/sources/wallpaper',json=config).status_code == 200
     assert client.put('/sources/wallpaper',json={**config,'topics':'invented'}).status_code == 400
@@ -299,6 +300,7 @@ def test_image_default_migration_and_bounded_random_requests(monkeypatch):
 
 
 def test_excluded_images_do_not_enter_feed_or_consume_quota(monkeypatch):
+    monkeypatch.setenv('IMAGE_EXCLUDED_PROVIDERS', 'unsplash')
     assert not sources.image_allowed('unsplash','https://healthy.example/image.webp')
     assert not sources.image_allowed('pixabay','https://p.ananas.chaoxing.com/image.webp')
     assert sources.image_allowed('pixabay','https://healthy.example/image.webp')
@@ -314,3 +316,61 @@ def test_excluded_images_do_not_enter_feed_or_consume_quota(monkeypatch):
     drain()
     assert collection.results('filtered-images')['sources'][0]['collected'] == 1
     assert [r['id'] for r in feed.page()['items']] == ['wallpaper:good']
+
+
+def test_gallery_url_decoding():
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    import hashlib
+    provider = 'unsplash'
+    key = (provider * 16)[-16:].encode()
+    iv = hashlib.md5(key).hexdigest()[8:24].encode()
+    encoder = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+    encoded = (encoder.update(b'abcdef0123456789') + encoder.finalize()).hex()
+    assert sources.decode_url(f'https://image.example/{encoded}tail.webp?q=1', provider) == 'https://image.example/abcdef0123456789tail.webp?q=1'
+    assert sources.decode_url('https://example.org/plain.jpg', provider) == 'https://example.org/plain.jpg'
+
+
+def test_lazy_cache_concurrency_persistence_retry_eviction_and_original(monkeypatch):
+    import io
+    from PIL import Image
+    from human_attention import media
+    seed(6)
+    with db.connect() as c:
+        c.execute("UPDATE items SET data=data || %s WHERE source='wallpaper'", (Jsonb({'image':'https://images.example/thumb.png','original':'https://images.example/full.png'}),))
+    buffer = io.BytesIO()
+    Image.new('RGB',(240,160),'blue').save(buffer,format='PNG')
+    payload = buffer.getvalue()
+    requests = []
+    failed = False
+    def respond(request):
+        requests.append(request.url.path)
+        assert 'referer' not in request.headers
+        return httpx.Response(403 if failed else 200, content=payload, headers={'content-type':'image/png'})
+    monkeypatch.setattr(sources, 'client', lambda: httpx.Client(transport=httpx.MockTransport(respond)))
+    api = TestClient(app)
+    api.get('/feed')
+    assert not requests
+    with ThreadPoolExecutor(3) as executor:
+        results = list(executor.map(lambda _: media.thumbnail('wallpaper:2'), range(3)))
+    assert requests == ['/thumb.png'] and all(r.body == results[0].body for r in results)
+    db.initialize()
+    assert media.thumbnail('wallpaper:5').body == results[0].body
+    assert len(requests) == 1
+    original = api.get('/items/wallpaper:2/original')
+    assert original.content == payload and 'attachment;' in original.headers['content-disposition']
+    assert requests == ['/thumb.png','/full.png']
+    with db.connect() as c:
+        c.execute("UPDATE items SET data=jsonb_set(data,'{image}','\"https://images.example/other.png\"') WHERE id='wallpaper:5'")
+    monkeypatch.setenv('THUMBNAIL_CACHE_BYTES',str(len(results[0].body)))
+    media.thumbnail('wallpaper:5')
+    with db.connect() as c:
+        assert c.execute('SELECT count(*) n FROM thumbnail_cache WHERE body IS NOT NULL').fetchone()['n'] == 1
+        c.execute('TRUNCATE thumbnail_cache')
+    failed = True
+    assert api.get('/items/wallpaper:2/thumbnail').status_code == 502
+    count = len(requests)
+    assert api.get('/items/wallpaper:2/thumbnail').status_code == 502
+    assert len(requests) == count
+    failed = False
+    assert api.get('/items/wallpaper:2/thumbnail?retry=true').status_code == 200
+    assert len(requests) == count + 1

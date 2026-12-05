@@ -64,7 +64,7 @@ class Settings(BaseModel):
     topics: str = Field(default="", max_length=300)
     category_how: str = ""
     query_mode: Literal["auto", "categories", "keywords"] = "auto"
-    image_api: int = 2
+    image_api: int = 3
     interval: int = Field(ge=60, le=86400)
     account_id: str | None = None
 
@@ -74,8 +74,6 @@ def settings(source: str, body: Settings):
     if source not in sources.CAPABILITIES or (source != "wallpaper" and not any(t.strip() for t in body.topics.split(","))):
         raise HTTPException(400, "Select a known source and enter topics")
     if source == "wallpaper" and (body.topics or body.category_how):
-        if not os.getenv("TIMELINE_CLIENT_KEY"):
-            raise HTTPException(400, "Category filters require TIMELINE_CLIENT_KEY on the server")
         catalog = source_options(source)
         if body.topics not in {"", *(r['id'] for r in catalog['what'])} or body.category_how not in {"", *(r['id'] for r in catalog['how'])}:
             raise HTTPException(400, "Select a category from the menu")
@@ -122,6 +120,18 @@ def source_options(source: str):
     if source == 'github':
         return {'suggestions': ['machine-learning', 'developer-tools', 'artificial-intelligence', 'rust', 'flutter', 'linux']}
     try:
-        return {**sources.choices(source), 'filters_available': bool(os.getenv('TIMELINE_CLIENT_KEY'))}
+        return {**sources.choices(source), 'filters_available': True}
     except Exception:
         raise HTTPException(503, "Category catalog unavailable; try again")
+
+
+@app.get('/items/{item_id}/thumbnail')
+def thumbnail(item_id: str, retry: bool = False):
+    from . import media
+    return media.thumbnail(item_id, retry)
+
+
+@app.get('/items/{item_id}/original')
+def original(item_id: str):
+    from . import media
+    return media.original(item_id)

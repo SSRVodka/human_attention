@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 DEFAULTS = {
     "github": {"enabled": True, "topics": "machine-learning, developer-tools", "interval": 1800},
     "arxiv": {"enabled": True, "topics": "cs.AI, cs.LG", "interval": 1800},
-    "wallpaper": {"enabled": True, "topics": "", "category_how": "", "image_api": 2, "interval": 1800},
+    "wallpaper": {"enabled": True, "topics": "", "category_how": "", "image_api": 3, "interval": 1800},
 }
 
 
@@ -72,3 +72,22 @@ def initialize():
         if changed:
             c.execute("DELETE FROM source_buffers WHERE source='wallpaper'")
             c.execute("UPDATE items SET profile=%s WHERE source='wallpaper'", (changed['version'],))
+
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS thumbnail_cache (
+          key text PRIMARY KEY, body bytea, mime text, error text,
+          accessed timestamptz NOT NULL DEFAULT now());
+        """)
+        from .sources import decode_url
+        for row in c.execute("SELECT id,data FROM items WHERE source='wallpaper' AND NOT data ? 'image_version'").fetchall():
+            data = row['data']
+            provider = data.get('image_provider')
+            if provider:
+                data['image'] = decode_url(data.get('image'), provider)
+                data['original'] = decode_url(data.get('original'), provider)
+                data['image_version'] = 3
+                c.execute('UPDATE items SET data=%s WHERE id=%s', (Jsonb(data), row['id']))
+        changed = c.execute("UPDATE sources SET config=jsonb_set(config,'{image_api}','3') WHERE id='wallpaper' AND config->>'image_api'<>'3' RETURNING id").fetchone()
+        if changed:
+            c.execute("DELETE FROM source_buffers WHERE source='wallpaper'")
+            c.execute("DELETE FROM sessions")
