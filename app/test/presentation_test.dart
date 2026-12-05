@@ -93,6 +93,26 @@ void main() {
         ),
       );
       expect(find.byTooltip('Less like this'), findsNothing);
+      final rate = find.byTooltip('Rate usefulness');
+      final save = find.byTooltip('Save');
+      expect(
+        tester.getRect(rate).left,
+        greaterThan(tester.getRect(find.text('Open source')).right),
+      );
+      expect(
+        tester.getRect(save).right,
+        closeTo(tester.getRect(find.byType(Card)).right - 18, 1),
+      );
+      final star = tester.widget<Icon>(
+        find.descendant(of: rate, matching: find.byType(Icon)).first,
+      );
+      expect(
+        star.color,
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('save-paper')))
+            .color,
+      );
+
       expect(find.text('AI summary.'), findsOneWidget);
       expect(find.text('Quality 80/100'), findsOneWidget);
       await tester.tap(find.text('Expand abstract'));

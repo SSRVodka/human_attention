@@ -174,69 +174,91 @@ class ContentCard extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 10, 8),
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton.icon(
-                  onPressed: onOpen,
-                  icon: const Icon(Icons.north_east, size: 15),
-                  label: const Text('Open source'),
-                ),
-                if (image && row.original != null)
-                  downloading
-                      ? SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: CircularProgressIndicator(
-                            value: progress,
-                            strokeWidth: 2,
+            child: SizedBox(
+              width: double.infinity,
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: onOpen,
+                    icon: const Icon(Icons.north_east, size: 15),
+                    label: const Text('Open source'),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (image && row.original != null)
+                        downloading
+                            ? SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: CircularProgressIndicator(
+                                  value: progress,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : IconButton(
+                                color: colors.onSurfaceVariant,
+                                tooltip: 'Download original',
+                                onPressed: onDownload,
+                                icon: const Icon(
+                                  Icons.download_outlined,
+                                  size: 20,
+                                ),
+                              ),
+                      if (row.canAnalyze || row.analysisState == 'pending')
+                        IconButton(
+                          color: colors.onSurfaceVariant,
+                          tooltip: row.analysisState == 'pending'
+                              ? 'Analysis in progress'
+                              : 'Analyze with AI',
+                          onPressed: row.analysisState == 'pending'
+                              ? null
+                              : onAnalyze,
+                          icon: Icon(
+                            row.analysisState == 'pending'
+                                ? Icons.hourglass_top
+                                : Icons.auto_awesome_outlined,
+                            size: 20,
                           ),
-                        )
-                      : IconButton(
-                          tooltip: 'Download original',
-                          onPressed: onDownload,
-                          icon: const Icon(Icons.download_outlined, size: 20),
                         ),
-                if (row.canAnalyze || row.analysisState == 'pending')
-                  IconButton(
-                    tooltip: row.analysisState == 'pending'
-                        ? 'Analysis in progress'
-                        : 'Analyze with AI',
-                    onPressed: row.analysisState == 'pending'
-                        ? null
-                        : onAnalyze,
-                    icon: Icon(
-                      row.analysisState == 'pending'
-                          ? Icons.hourglass_top
-                          : Icons.auto_awesome_outlined,
-                      size: 20,
-                    ),
+                      PopupMenuButton<int>(
+                        tooltip: row.rating == null
+                            ? 'Rate usefulness'
+                            : 'Your rating: ${row.rating}/5',
+                        onSelected: onRating,
+                        icon: Icon(
+                          row.rating == null ? Icons.star_outline : Icons.star,
+                          color: row.rating == null
+                              ? colors.onSurfaceVariant
+                              : colors.primary,
+                          size: 20,
+                        ),
+                        itemBuilder: (_) => [
+                          for (var n = 1; n <= 5; n++)
+                            PopupMenuItem(value: n, child: Text('$n / 5')),
+                        ],
+                      ),
+                      IconButton(
+                        color: row.saved == true
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                        key: ValueKey('save-${row.id}'),
+                        tooltip: row.saved == true ? 'Unsave' : 'Save',
+                        onPressed: () =>
+                            onFeedback('saved', !(row.saved == true)),
+                        icon: Icon(
+                          row.saved == true
+                              ? Icons.bookmark
+                              : Icons.bookmark_border,
+                          size: 21,
+                        ),
+                      ),
+                    ],
                   ),
-                PopupMenuButton<int>(
-                  tooltip: row.rating == null
-                      ? 'Rate usefulness'
-                      : 'Your rating: ${row.rating}/5',
-                  onSelected: onRating,
-                  icon: Icon(
-                    row.rating == null ? Icons.star_outline : Icons.star,
-                    size: 20,
-                  ),
-                  itemBuilder: (_) => [
-                    for (var n = 1; n <= 5; n++)
-                      PopupMenuItem(value: n, child: Text('$n / 5')),
-                  ],
-                ),
-                IconButton(
-                  key: ValueKey('save-${row.id}'),
-                  tooltip: row.saved == true ? 'Unsave' : 'Save',
-                  onPressed: () => onFeedback('saved', !(row.saved == true)),
-                  icon: Icon(
-                    row.saved == true ? Icons.bookmark : Icons.bookmark_border,
-                    size: 21,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
