@@ -1,10 +1,12 @@
 import 'dart:math';
 
+import 'package:human_attention/data/models.dart';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:human_attention/feed_order.dart';
+import 'package:human_attention/features/feed/feed_order.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:human_attention/appearance.dart';
+import 'package:human_attention/features/settings/appearance.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 void main() {
@@ -28,28 +30,32 @@ void main() {
   });
 
   test('new arrivals mix at the boundary without changing existing cards', () {
-    final existing = <Map<String, dynamic>>[
-      {'id': 'old', 'source': 'a', 'collection_day': '2026-12-05'},
+    final existing = [
+      FeedItem.fromJson({
+        'id': 'old',
+        'source': 'a',
+        'collection_day': '2026-12-05',
+      }),
     ];
-    final incoming = <Map<String, dynamic>>[
+    final incoming = [
       for (var n = 0; n < 9; n++)
-        {
+        FeedItem.fromJson({
           'id': '$n',
           'source': ['a', 'b', 'c'][n % 3],
           'collection_day': '2026-12-05',
-        },
+        }),
       existing.first,
     ];
     final mixed = mixNewCards(incoming, existing, random: Random(42));
     expect(mixed.length, 9);
-    expect(mixed.last['source'], isNot('a'));
-    expect(existing.single['id'], 'old');
-    expect(mixed.map((r) => r['id']).toSet().length, 9);
+    expect(mixed.last.source, isNot('a'));
+    expect(existing.single.id, 'old');
+    expect(mixed.map((r) => r.id).toSet().length, 9);
     final reverse = [existing.first, ...mixed.reversed];
     for (var i = 1; i < reverse.length; i++) {
-      if (reverse[i]['source'] == reverse[i - 1]['source']) {
+      if (reverse[i].source == reverse[i - 1].source) {
         expect(
-          reverse.skip(i).every((r) => r['source'] == reverse[i]['source']),
+          reverse.skip(i).every((r) => r.source == reverse[i].source),
           isTrue,
         );
       }

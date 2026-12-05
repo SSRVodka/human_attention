@@ -1,32 +1,35 @@
 import 'dart:math';
 
+import '../../data/models.dart';
+
 /// Mix only unseen arrivals; build backwards to avoid repeating the existing
 /// day's first source at the insertion boundary.
-List<Map<String, dynamic>> mixNewCards(
-  List<Map<String, dynamic>> incoming,
-  List<Map<String, dynamic>> existing, {
+List<FeedItem> mixNewCards(
+  List<FeedItem> incoming,
+  List<FeedItem> existing, {
   Random? random,
 }) {
   final rng = random ?? Random();
-  final known = existing.map((r) => r['id']).toSet();
-  final days = <String?, Map<String, List<Map<String, dynamic>>>>{};
+  final known = existing.map((r) => r.id).toSet();
+  final days = <String?, Map<String, List<FeedItem>>>{};
   for (final row in incoming) {
-    if (!known.add(row['id'])) continue;
+    if (!known.add(row.id)) continue;
     days
-        .putIfAbsent(row['collection_day'], () => {})
-        .putIfAbsent(row['source'], () => [])
+        .putIfAbsent(row.collectionDay, () => {})
+        .putIfAbsent(row.source, () => [])
         .add(row);
   }
-  final result = <Map<String, dynamic>>[];
+  final result = <FeedItem>[];
   for (final day in days.entries) {
     final groups = day.value;
     for (final group in groups.values) {
       group.shuffle(rng);
     }
     String? last = existing
-        .where((r) => r['collection_day'] == day.key)
-        .firstOrNull?['source'];
-    final reversed = <Map<String, dynamic>>[];
+        .where((r) => r.collectionDay == day.key)
+        .firstOrNull
+        ?.source;
+    final reversed = <FeedItem>[];
     while (groups.isNotEmpty) {
       var choices = groups.keys.where((source) => source != last).toList();
       if (choices.isEmpty) choices = groups.keys.toList();

@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:human_attention/main.dart';
-import 'package:human_attention/media.dart';
-import 'package:human_attention/appearance.dart';
-import 'package:human_attention/source_preferences.dart';
-import 'package:human_attention/timeline_rail.dart';
+import 'package:human_attention/data/api.dart';
+import 'package:human_attention/features/feed/feed_screen.dart';
+import 'package:human_attention/features/media/media.dart';
+import 'package:human_attention/features/settings/appearance.dart';
+import 'package:human_attention/features/settings/source_preferences.dart';
+import 'package:human_attention/features/feed/timeline_rail.dart';
 
 class StoredFeed extends Api {
   StoredFeed(this.count);

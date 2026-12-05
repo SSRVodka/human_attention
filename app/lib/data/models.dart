@@ -1,0 +1,98 @@
+class FeedItem {
+  FeedItem.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String? ?? '',
+      source = json['source'] as String? ?? '',
+      kind = json['kind'] as String? ?? '',
+      title = json['title'] as String? ?? '',
+      url = json['url'] as String? ?? '',
+      text = json['text'] as String? ?? '',
+      author = json['author'] as String? ?? '',
+      language = json['language'] as String? ?? '',
+      sourceName = json['source_name'] as String?,
+      published = json['published'] as String?,
+      collectionDay = json['collection_day'] as String?,
+      original = json['original'] as String?,
+      width = (json['width'] as num?)?.toDouble() ?? 16,
+      height = (json['height'] as num?)?.toDouble() ?? 9,
+      stars = (json['stars'] as num?)?.toInt() ?? 0,
+      relevance = (json['evaluation']?['relevance'] as num?)?.toDouble(),
+      saved = json['saved'] == true,
+      disliked = json['disliked'] == true,
+      viewed = json['viewed'] == true;
+  final String id;
+  final String source;
+  final String kind;
+  final String title;
+  final String url;
+  final String text;
+  final String author;
+  final String language;
+  final String? sourceName;
+  final String? published;
+  final String? collectionDay;
+  final String? original;
+  final double width;
+  final double height;
+  final int stars;
+  final double? relevance;
+  bool saved;
+  bool disliked;
+  bool viewed;
+}
+
+class FeedPage {
+  FeedPage.fromJson(Map<String, dynamic> json)
+    : items = (json['items'] as List)
+          .map((r) => FeedItem.fromJson(Map<String, dynamic>.from(r)))
+          .toList(),
+      cursor = json['cursor'],
+      watermark = json['watermark'],
+      exhausted = json['exhausted'] ?? false;
+  final List<FeedItem> items;
+  final String? cursor, watermark;
+  final bool exhausted;
+}
+
+class SourceEntry {
+  SourceEntry.fromJson(Map<String, dynamic> json)
+    : id = json['id'],
+      kind = json['kind'] ?? json['id'],
+      config = Map<String, dynamic>.from(json['config']),
+      count = json['count'] ?? 0,
+      success = json['success'],
+      error = json['error'],
+      jobs = (json['jobs'] as List? ?? []).cast<Map<String, dynamic>>();
+  final String id, kind;
+  final Map<String, dynamic> config;
+  final int count;
+  final String? success, error;
+  final List<Map<String, dynamic>> jobs;
+}
+
+class ServerStatus {
+  ServerStatus.fromJson(Map<String, dynamic> json)
+    : sources = (json['sources'] as List? ?? [])
+          .map((r) => SourceEntry.fromJson(Map<String, dynamic>.from(r)))
+          .toList(),
+      ai = json['ai'] ?? 'off',
+      pending = json['pending_evaluations'] ?? 0,
+      timezone = json['collection']?['timezone'] ?? '—',
+      times = (json['collection']?['times'] as List? ?? []).cast<String>();
+  final List<SourceEntry> sources;
+  final String ai, timezone;
+  final int pending;
+  final List<String> times;
+}
+
+class RefreshResult {
+  RefreshResult.fromJson(Map<String, dynamic> json)
+    : done = json['done'] == true,
+      summary = (json['sources'] as List? ?? [])
+          .map(
+            (s) =>
+                "${s['source']}: ${s['collected']} collected, ${s['pending']} pending, ${s['filtered']} filtered · ${s['state']}",
+          )
+          .join('\n');
+  final bool done;
+  final String summary;
+}

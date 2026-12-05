@@ -1,0 +1,214 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/models.dart';
+import '../media/media.dart';
+
+class ContentCard extends StatelessWidget {
+  const ContentCard({
+    super.key,
+    required this.row,
+    this.cardKey,
+    required this.thumbnail,
+    required this.scroll,
+    required this.viewport,
+    required this.downloading,
+    this.progress,
+    required this.onOpen,
+    required this.onDownload,
+    required this.onFeedback,
+  });
+  final FeedItem row;
+  final Key? cardKey;
+  final String thumbnail;
+  final ScrollController scroll;
+  final GlobalKey viewport;
+  final bool downloading;
+  final double? progress;
+  final VoidCallback onOpen, onDownload;
+  final void Function(String, bool) onFeedback;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final image = row.kind == 'image';
+    final repo = row.kind == 'repository';
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = image
+        ? (dark ? const Color(0xff98d5b5) : const Color(0xff3c745b))
+        : repo
+        ? (dark ? const Color(0xffffb68b) : const Color(0xffa15b30))
+        : (dark ? const Color(0xffbfc1ff) : const Color(0xff6262a1));
+    return Card(
+      key: cardKey,
+      color: colors.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .65)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (image)
+            AspectRatio(
+              aspectRatio: row.width / row.height,
+              child: LazyPreview(
+                url: thumbnail,
+                controller: scroll,
+                viewport: viewport,
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      image
+                          ? Icons.landscape_outlined
+                          : repo
+                          ? Icons.code
+                          : Icons.auto_stories_outlined,
+                      size: 16,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        image
+                            ? 'OUTSIDE'
+                            : repo
+                            ? 'GITHUB'
+                            : row.sourceName ?? 'ARXIV',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 11,
+                          letterSpacing: 1.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (repo)
+                      Text(
+                        '★ ${row.stars}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 13),
+                GestureDetector(
+                  onTap: onOpen,
+                  child: Text(
+                    row.title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: image ? 19 : 22,
+                      height: 1.25,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -.5,
+                    ),
+                  ),
+                ),
+                if (row.text.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      row.text,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        height: 1.6,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 13),
+                  child: Text(
+                    [
+                      if (row.language.isNotEmpty) row.language,
+                      row.author,
+                      if (row.published != null)
+                        row.published.toString().split('T').first,
+                    ].where((e) => e.toString().isNotEmpty).join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (row.relevance != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Relevance ${(row.relevance! * 100).round()}%',
+                      style: TextStyle(fontSize: 11, color: colors.primary),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 10, 8),
+            child: Row(
+              children: [
+                TextButton.icon(
+                  onPressed: onOpen,
+                  icon: const Icon(Icons.north_east, size: 15),
+                  label: const Text('Open source'),
+                ),
+                const Spacer(),
+                if (image && row.original != null)
+                  downloading
+                      ? SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            value: progress,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Download original',
+                          onPressed: onDownload,
+                          icon: const Icon(Icons.download_outlined, size: 20),
+                        ),
+                IconButton(
+                  tooltip: 'Less like this',
+                  onPressed: () =>
+                      onFeedback('disliked', !(row.disliked == true)),
+                  icon: Icon(
+                    row.disliked == true
+                        ? Icons.visibility_off
+                        : Icons.remove_circle_outline,
+                    size: 20,
+                  ),
+                ),
+                IconButton(
+                  key: ValueKey('save-${row.id}'),
+                  tooltip: row.saved == true ? 'Unsave' : 'Save',
+                  onPressed: () => onFeedback('saved', !(row.saved == true)),
+                  icon: Icon(
+                    row.saved == true ? Icons.bookmark : Icons.bookmark_border,
+                    size: 21,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,58 @@
+import 'api.dart';
+import 'models.dart';
+
+class Repository {
+  Repository(this.api);
+  final Api api;
+  String get base => api.base;
+  set base(String value) => api.base = value;
+  void dispose() => api.client.close();
+  Future<FeedPage> page(String? cursor) async => FeedPage.fromJson(
+    await api.request(
+      '/feed${cursor == null ? '' : '?cursor=${Uri.encodeComponent(cursor)}'}',
+    ),
+  );
+  Future<FeedPage> updates(String watermark) async => FeedPage.fromJson(
+    await api.request('/updates?since=${Uri.encodeComponent(watermark)}'),
+  );
+  Future<List<FeedItem>> saved() async =>
+      FeedPage.fromJson(await api.request('/saved')).items;
+  Future<ServerStatus> status() async =>
+      ServerStatus.fromJson(await api.request('/status'));
+  Future<void> feedback(String id, String field, bool value) async {
+    await api.request(
+      '/items/${Uri.encodeComponent(id)}',
+      method: 'PATCH',
+      body: {field: value},
+    );
+  }
+
+  Future<RefreshResult> refresh(String id) async => RefreshResult.fromJson(
+    await api.request('/refresh', method: 'POST', body: {'request_id': id}),
+  );
+  Future<RefreshResult> refreshStatus(String id) async =>
+      RefreshResult.fromJson(await api.request('/refresh/$id'));
+  Future<Map<String, dynamic>> options(String id) =>
+      api.request('/sources/$id/options');
+  Future<void> saveSource(
+    SourceEntry source,
+    Map<String, dynamic> config,
+  ) async {
+    await api.request(
+      '/${source.kind == 'rss' ? 'subscriptions' : 'sources'}/${source.id}',
+      method: 'PUT',
+      body: config,
+    );
+  }
+
+  Future<void> addSubscription(Map<String, dynamic> config) async {
+    await api.request('/subscriptions', method: 'POST', body: config);
+  }
+
+  Future<void> removeSubscription(String id) async {
+    await api.request('/subscriptions/$id', method: 'DELETE');
+  }
+
+  String thumbnail(String id) =>
+      '$base/items/${Uri.encodeComponent(id)}/thumbnail';
+}

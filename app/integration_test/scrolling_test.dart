@@ -4,7 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:human_attention/main.dart';
+import 'package:human_attention/features/feed/feed_screen.dart';
 
 import '../test/feed_controls_test.dart' show StoredFeed;
 

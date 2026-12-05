@@ -1,12 +1,32 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:human_attention/main.dart' as app;
-import 'package:human_attention/appearance.dart';
+import 'package:human_attention/features/settings/appearance.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('live feed, saved items, and source settings', (tester) async {
+    final preferences = await SharedPreferences.getInstance();
+    final before = {
+      for (final key in ['theme', 'accent', 'customAccent', 'timelineVisible'])
+        key: preferences.get(key),
+    };
+    addTearDown(() async {
+      for (final entry in before.entries) {
+        final value = entry.value;
+        if (value is String) {
+          await preferences.setString(entry.key, value);
+        } else if (value is int) {
+          await preferences.setInt(entry.key, value);
+        } else if (value is bool) {
+          await preferences.setBool(entry.key, value);
+        } else {
+          await preferences.remove(entry.key);
+        }
+      }
+    });
     await app.main();
     for (
       var i = 0;

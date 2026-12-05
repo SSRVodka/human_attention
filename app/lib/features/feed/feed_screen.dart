@@ -1,0 +1,718 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+
+import '../../data/api.dart';
+import '../../data/models.dart';
+import '../../data/repository.dart';
+import '../settings/appearance.dart';
+import '../settings/settings_controller.dart';
+import '../settings/settings_screen.dart';
+import '../media/media.dart';
+import 'feed_controller.dart';
+import 'content_card.dart';
+import 'timeline_rail.dart';
+
+class FeedScreen extends StatefulWidget {
+  const FeedScreen({super.key, this.api});
+  final Api? api;
+  @override
+  State<FeedScreen> createState() => _FeedScreenState();
+}
+
+class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
+  late final repository = Repository(widget.api ?? Api());
+  late final controller = FeedController(repository);
+  late final settings = SettingsController(repository);
+  final scroll = ScrollController(), savedScroll = ScrollController();
+  final downloads = <String, double?>{};
+  final viewport = GlobalKey();
+  final keys = <String, GlobalKey>{};
+  final visibleSince = <String, DateTime>{};
+  final viewed = <String>{};
+  final dayKeys = <String, GlobalKey>{};
+  List<FeedItem> get items => controller.items;
+  List<FeedItem> get saved => controller.saved;
+  ServerStatus? get status => settings.status;
+  bool get busy => controller.busy;
+  bool get exhausted => controller.exhausted;
+  bool get refreshing => controller.refreshing;
+  String? get error => controller.error;
+  bool active = true;
+  int tab = 0, newItems = 0;
+  late final Timer timer;
+  Timer? updatesTimer;
+  String selectedDay = 'Earlier collection';
+
+  (String, double)? anchor;
+  double lastWidth = 0;
+  int columns = 1;
+  Map<String, int> layoutIndexes = {};
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(changed);
+    settings.addListener(changed);
+    (String, double)? insertionAnchor;
+    int beforeCount = 0;
+    controller.beforePrepend = () {
+      insertionAnchor = scroll.hasClients && scroll.offset > 20 ? anchor : null;
+      beforeCount = items.length;
+    };
+    controller.afterPrepend = () {
+      if (insertionAnchor != null) newItems += items.length - beforeCount;
+      restoreAnchor(insertionAnchor);
+    };
+    WidgetsBinding.instance.addObserver(this);
+    scroll.addListener(() {
+      if (scroll.position.extentAfter < 1200 &&
+          !busy &&
+          !exhausted &&
+          error == null &&
+          tab == 0) {
+        load();
+      }
+    });
+    timer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => trackViews(),
+    );
+    load();
+    loadStatus();
+    updatesTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => checkUpdates(),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    active = state == AppLifecycleState.resumed;
+    if (!active) visibleSince.clear();
+  }
+
+  @override
+  void dispose() {
+    timer.cancel();
+    updatesTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    scroll.dispose();
+    savedScroll.dispose();
+    controller.dispose();
+    settings.dispose();
+    repository.dispose();
+    super.dispose();
+  }
+
+  void trackViews() {
+    if (!active || tab != 0) return;
+    final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final start = box.localToGlobal(Offset.zero).dy;
+    final end = start + box.size.height;
+    rememberAnchor(start);
+    final now = DateTime.now();
+    for (final entry in keys.entries) {
+      if (viewed.contains(entry.key)) continue;
+      final card = entry.value.currentContext?.findRenderObject() as RenderBox?;
+      if (card == null || !card.attached || !card.hasSize) {
+        visibleSince.remove(entry.key);
+        continue;
+      }
+      final top = card.localToGlobal(Offset.zero).dy;
+      final overlap = math.max(
+        0,
+        math.min(end, top + card.size.height) - math.max(start, top),
+      );
+      if (overlap >= card.size.height / 2) {
+        visibleSince.putIfAbsent(entry.key, () => now);
+        if (now.difference(visibleSince[entry.key]!).inMilliseconds >= 1000) {
+          viewed.add(entry.key);
+          controller.viewed(entry.key).catchError((Object e) {
+            viewed.remove(entry.key);
+          });
+        }
+      } else {
+        visibleSince.remove(entry.key);
+      }
+    }
+  }
+
+  void changed() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> load({bool refresh = false}) async {
+    if (refresh) {
+      keys.clear();
+      visibleSince.clear();
+      viewed.clear();
+      if (scroll.hasClients) scroll.jumpTo(0);
+    }
+    await controller.load(refresh: refresh);
+  }
+
+  Future<void> loadStatus() async {
+    try {
+      await settings.load();
+    } catch (_) {}
+  }
+
+  Future<void> switchTab(int next) async {
+    setState(() {
+      tab = next;
+      visibleSince.clear();
+    });
+    if (next == 1) {
+      try {
+        await controller.loadSaved();
+      } catch (_) {
+        message('Could not load saved items. Try again.');
+      }
+    }
+    if (next == 2) await loadStatus();
+  }
+
+  void message(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  Future<void> feedback(FeedItem item, String field, bool value) async {
+    try {
+      await controller.feedback(item, field, value);
+      if (field == 'disliked') message('Hidden from future feeds.');
+    } catch (_) {
+      message('Could not save that change. Try again.');
+    }
+  }
+
+  Future<void> open(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      if (!['https', 'http'].contains(uri.scheme) ||
+          !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        message('Could not open the source.');
+      }
+    } catch (_) {
+      message('Could not open the source.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final wide = MediaQuery.sizeOf(context).width > 800;
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          children: [
+            if (wide)
+              NavigationRail(
+                selectedIndex: tab,
+                onDestinationSelected: switchTab,
+                labelType: NavigationRailLabelType.all,
+                leading: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Icon(Icons.blur_on, size: 34),
+                ),
+                destinations: const [
+                  NavigationRailDestination(
+                    icon: Icon(Icons.explore_outlined),
+                    selectedIcon: Icon(Icons.explore),
+                    label: Text('Discover'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.bookmark_border),
+                    selectedIcon: Icon(Icons.bookmark),
+                    label: Text('Saved'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.tune),
+                    label: Text('Settings'),
+                  ),
+                ],
+              ),
+            Expanded(
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(24, 18, 16, 14),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: colors.outlineVariant),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.blur_on, color: colors.primary),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'human attention',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -.6,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            status?.ai == null || status?.ai == 'off'
+                                ? 'AI off'
+                                : 'AI on',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                        if (tab == 0 &&
+                            MediaQuery.sizeOf(context).width >= 1100)
+                          IconButton(
+                            tooltip: appearance.timelineVisible
+                                ? 'Hide timeline'
+                                : 'Show timeline',
+                            icon: Icon(
+                              appearance.timelineVisible
+                                  ? Icons.view_sidebar_outlined
+                                  : Icons.view_sidebar,
+                            ),
+                            onPressed: () {
+                              final savedAnchor = anchor;
+                              setState(() {
+                                appearance.updateTimeline(
+                                  !appearance.timelineVisible,
+                                );
+                              });
+                              restoreAnchor(savedAnchor);
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Refresh',
+                          onPressed: refreshing
+                              ? null
+                              : () {
+                                  if (tab == 0) {
+                                    fetchMore();
+                                    loadStatus();
+                                  } else {
+                                    switchTab(tab);
+                                  }
+                                },
+                          icon: refreshing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh, size: 21),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: tab == 2
+                        ? SettingsScreen(
+                            controller: settings,
+                            onConnectionChanged: () async {
+                              await loadStatus();
+                              await load(refresh: true);
+                            },
+                          )
+                        : collectionView(),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: tab,
+              onDestinationSelected: switchTab,
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.explore_outlined),
+                  selectedIcon: Icon(Icons.explore),
+                  label: 'Discover',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.bookmark_border),
+                  selectedIcon: Icon(Icons.bookmark),
+                  label: 'Saved',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.tune),
+                  label: 'Settings',
+                ),
+              ],
+            ),
+    );
+  }
+
+  void rememberAnchor(double start) {
+    final visible = <(String, double)>[];
+    for (final entry in keys.entries) {
+      final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top + box.size.height > start) visible.add((entry.key, top));
+    }
+    visible.sort((a, b) => a.$2.compareTo(b.$2));
+    anchor = visible.firstOrNull;
+    if (anchor != null) {
+      final row = items.where((r) => r.id == anchor!.$1).firstOrNull;
+      final day = row?.collectionDay ?? 'Earlier collection';
+      if (day != selectedDay && mounted) setState(() => selectedDay = day);
+    }
+  }
+
+  void restoreAnchor((String, double)? savedAnchor, [int attempt = 0]) {
+    if (savedAnchor == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      final box =
+          keys[savedAnchor.$1]?.currentContext?.findRenderObject()
+              as RenderBox?;
+      final top = box != null && box.attached && box.hasSize
+          ? box.localToGlobal(Offset.zero).dy
+          : null;
+      double delta;
+      if (top == null) {
+        // Structural changes can move the anchor outside the sliver cache.
+        // Seek using nearby mounted cards, then correct to its measured offset.
+        final target = layoutIndexes[savedAnchor.$1];
+        if (target == null || attempt >= 12) return;
+        final nearby =
+            keys.entries
+                .where(
+                  (e) =>
+                      layoutIndexes.containsKey(e.key) &&
+                      e.value.currentContext != null,
+                )
+                .toList()
+              ..sort(
+                (a, b) => (layoutIndexes[a.key]! - target).abs().compareTo(
+                  (layoutIndexes[b.key]! - target).abs(),
+                ),
+              );
+        if (nearby.isEmpty) return;
+        final entry = nearby.first;
+        final candidate =
+            entry.value.currentContext!.findRenderObject() as RenderBox;
+        if (!candidate.hasSize) return;
+        delta =
+            candidate.localToGlobal(Offset.zero).dy -
+            savedAnchor.$2 +
+            (target - layoutIndexes[entry.key]!) *
+                (candidate.size.height + 16) /
+                columns;
+      } else {
+        delta = top - savedAnchor.$2;
+      }
+      scroll.jumpTo(
+        (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
+      );
+      if (top == null) restoreAnchor(savedAnchor, attempt + 1);
+    });
+  }
+
+  Future<void> checkUpdates() async {
+    if (active) await controller.checkUpdates();
+  }
+
+  Future<void> fetchMore() async {
+    final result = await controller.refresh();
+    if (result != null && result.isNotEmpty) message(result);
+    await loadStatus();
+  }
+
+  void jumpToDay(String day) {
+    final context = dayKeys[day]?.currentContext;
+    if (context != null) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 250),
+      );
+    }
+  }
+
+  Widget collectionView() {
+    final groups = <String, List<FeedItem>>{};
+    for (final row in (tab == 0 ? items : saved)) {
+      if (row.disliked == true) continue;
+      final day = row.collectionDay ?? 'Earlier collection';
+      groups.putIfAbsent(day, () => []).add(row);
+    }
+    final days = groups.keys.toList()
+      ..sort(
+        (a, b) => a == 'Earlier collection'
+            ? 1
+            : b == 'Earlier collection'
+            ? -1
+            : b.compareTo(a),
+      );
+    final ordered = [for (final day in days) ...groups[day]!];
+    layoutIndexes = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (lastWidth != 0 && lastWidth != constraints.maxWidth && tab == 0) {
+          restoreAnchor(anchor);
+        }
+        lastWidth = constraints.maxWidth;
+        final wide = constraints.maxWidth >= 1000;
+        return Row(
+          children: [
+            if (wide && tab == 0 && appearance.timelineVisible)
+              TimelineRail(
+                days: days,
+                selected: selectedDay,
+                onSelect: jumpToDay,
+              ),
+            Expanded(
+              child: Column(
+                children: [
+                  if ((!wide || !appearance.timelineVisible) &&
+                      days.isNotEmpty &&
+                      tab == 0)
+                    DropdownButton<String>(
+                      value: days.contains(selectedDay)
+                          ? selectedDay
+                          : days.first,
+                      underline: const SizedBox.shrink(),
+                      items: days
+                          .map(
+                            (d) => DropdownMenuItem(value: d, child: Text(d)),
+                          )
+                          .toList(),
+                      onChanged: (day) {
+                        if (day != null) jumpToDay(day);
+                      },
+                    ),
+                  if (newItems > 0 && tab == 0)
+                    TextButton(
+                      onPressed: () {
+                        scroll.jumpTo(0);
+                        setState(() => newItems = 0);
+                      },
+                      child: Text('$newItems new items · Back to top'),
+                    ),
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: tab == 0 ? fetchMore : () => switchTab(1),
+                      child: SizedBox.expand(
+                        key: viewport,
+                        child: LayoutBuilder(
+                          builder: (context, bounds) {
+                            columns = math.max(
+                              1,
+                              ((bounds.maxWidth - 40 + 16) / 360).floor(),
+                            );
+                            return CustomScrollView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              controller: tab == 0 ? scroll : savedScroll,
+                              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                                250,
+                              ),
+                              slivers: [
+                                SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    24,
+                                    20,
+                                    0,
+                                  ),
+                                  sliver: SliverToBoxAdapter(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          tab == 0
+                                              ? 'A little more perspective.'
+                                              : 'Worth coming back to.',
+                                          style: const TextStyle(
+                                            fontSize: 30,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -1,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        const Text(
+                                          'Ideas, useful tools, and a moment outside.',
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                for (final day in days) ...[
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                      vertical: 16,
+                                    ),
+                                    sliver: SliverToBoxAdapter(
+                                      child: Text(
+                                        day,
+                                        key: tab == 0
+                                            ? dayKeys.putIfAbsent(
+                                                day,
+                                                () => GlobalKey(),
+                                              )
+                                            : null,
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                    ),
+                                    sliver: SliverMasonryGrid(
+                                      key: ValueKey('$tab-$day'),
+                                      gridDelegate:
+                                          SliverSimpleGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: columns,
+                                          ),
+                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 16,
+                                      delegate: SliverChildBuilderDelegate(
+                                        (context, i) => KeyedSubtree(
+                                          key: ValueKey(groups[day]![i].id),
+                                          child: contentCard(groups[day]![i]),
+                                        ),
+                                        childCount: groups[day]!.length,
+                                        findChildIndexCallback: (key) {
+                                          final i = groups[day]!.indexWhere(
+                                            (r) =>
+                                                r.id == (key as ValueKey).value,
+                                          );
+                                          return i < 0 ? null : i;
+                                        },
+                                        addAutomaticKeepAlives: false,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                SliverPadding(
+                                  padding: const EdgeInsets.all(24),
+                                  sliver: SliverToBoxAdapter(
+                                    child: tab == 0
+                                        ? Column(
+                                            children: [
+                                              if (busy)
+                                                const Center(
+                                                  child:
+                                                      CircularProgressIndicator(),
+                                                ),
+                                              if (!busy) ...[
+                                                Text(
+                                                  error ??
+                                                      (exhausted
+                                                          ? 'You’re caught up with the stored collection.'
+                                                          : 'More collected items available.'),
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                                if (!exhausted || error != null)
+                                                  TextButton(
+                                                    onPressed: load,
+                                                    child: Text(
+                                                      error != null
+                                                          ? 'Retry'
+                                                          : 'Load older items',
+                                                    ),
+                                                  ),
+                                              ],
+                                            ],
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget centered(Widget child) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 700),
+      child: SizedBox(width: double.infinity, child: child),
+    ),
+  );
+
+  Widget tag(String text) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+    decoration: BoxDecoration(
+      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      borderRadius: BorderRadius.circular(30),
+    ),
+    child: Text(text, style: const TextStyle(fontSize: 12)),
+  );
+
+  Future<void> download(FeedItem row) async {
+    final id = row.id;
+    if (downloads.containsKey(id)) return;
+    setState(() => downloads[id] = null);
+    try {
+      final saved = await downloadOriginal(
+        '${repository.base}/items/${Uri.encodeComponent(id)}/original',
+        (progress) {
+          if (mounted) setState(() => downloads[id] = progress);
+        },
+      );
+      if (mounted) {
+        message(saved ? 'Original image saved.' : 'Download cancelled.');
+      }
+    } catch (_) {
+      if (mounted) {
+        message('Could not download the original. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => downloads.remove(id));
+    }
+  }
+
+  Widget contentCard(FeedItem row) => ContentCard(
+    row: row,
+    cardKey: tab == 0 ? keys.putIfAbsent(row.id, () => GlobalKey()) : null,
+    thumbnail: repository.thumbnail(row.id),
+    scroll: tab == 0 ? scroll : savedScroll,
+    viewport: viewport,
+    downloading: downloads.containsKey(row.id),
+    progress: downloads[row.id],
+    onOpen: () => open(row.url),
+    onDownload: () => download(row),
+    onFeedback: (field, value) => feedback(row, field, value),
+  );
+}
