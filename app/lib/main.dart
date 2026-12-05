@@ -6,9 +6,13 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-void main() {
+import 'appearance.dart';
+import 'waterfall.dart';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
+  await appearance.restore();
   runApp(const AttentionApp());
 }
 
@@ -46,7 +50,7 @@ class AttentionApp extends StatelessWidget {
   Widget build(BuildContext context) {
     ThemeData theme(Brightness brightness) => ThemeData(
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xffbc5032),
+        seedColor: Appearance.accents[appearance.accent]!,
         brightness: brightness,
       ),
       scaffoldBackgroundColor: brightness == Brightness.light
@@ -55,12 +59,16 @@ class AttentionApp extends StatelessWidget {
       useMaterial3: true,
       cardTheme: const CardThemeData(elevation: 0, margin: EdgeInsets.zero),
     );
-    return MaterialApp(
-      title: 'Human Attention',
-      debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
-      home: const FeedScreen(),
+    return ListenableBuilder(
+      listenable: appearance,
+      builder: (context, _) => MaterialApp(
+        title: 'Human Attention',
+        themeMode: appearance.mode,
+        debugShowCheckedModeBanner: false,
+        theme: theme(Brightness.light),
+        darkTheme: theme(Brightness.dark),
+        home: const FeedScreen(),
+      ),
     );
   }
 }
@@ -85,6 +93,14 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   bool busy = false, exhausted = false, active = true;
   int tab = 0, generation = 0;
   late final Timer timer;
+  Timer? updatesTimer;
+  String? watermark, refreshId;
+  bool refreshing = false, checkingUpdates = false;
+  int newItems = 0;
+  String selectedDay = 'Earlier collection';
+  final dayKeys = <String, GlobalKey>{};
+  (String, double)? anchor;
+  double lastWidth = 0;
 
   @override
   void initState() {
@@ -105,6 +121,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     );
     load();
     loadStatus();
+    updatesTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => checkUpdates(),
+    );
   }
 
   @override
@@ -116,6 +136,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     timer.cancel();
+    updatesTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     scroll.dispose();
     api.client.close();
@@ -128,6 +149,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     if (box == null || !box.hasSize) return;
     final start = box.localToGlobal(Offset.zero).dy;
     final end = start + box.size.height;
+    rememberAnchor(start);
     final now = DateTime.now();
     for (final entry in keys.entries) {
       if (viewed.contains(entry.key)) continue;
@@ -185,7 +207,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       if (!mounted || current != generation) return;
       final batch = (data['items'] as List).cast<Map<String, dynamic>>();
       setState(() {
-        items.addAll(batch);
+        final known = items.map((r) => r['id']).toSet();
+        items.addAll(batch.where((r) => !known.contains(r['id'])));
+        watermark ??= data['watermark'];
         cursor = data['cursor'];
         exhausted = data['exhausted'];
       });
@@ -306,7 +330,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   ),
                   NavigationRailDestination(
                     icon: Icon(Icons.tune),
-                    label: Text('Sources'),
+                    label: Text('Settings'),
                   ),
                 ],
               ),
@@ -351,15 +375,19 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Refresh',
-                          onPressed: () {
-                            if (tab == 0) {
-                              load(refresh: true);
-                              loadStatus();
-                            } else {
-                              switchTab(tab);
-                            }
-                          },
+                          tooltip: tab == 0
+                              ? 'Fetch more for today'
+                              : 'Refresh',
+                          onPressed: refreshing
+                              ? null
+                              : () {
+                                  if (tab == 0) {
+                                    fetchMore();
+                                    loadStatus();
+                                  } else {
+                                    switchTab(tab);
+                                  }
+                                },
                           icon: const Icon(Icons.refresh, size: 21),
                         ),
                       ],
@@ -367,119 +395,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   ),
                   Expanded(
                     key: viewport,
-                    child: tab == 2
-                        ? settingsView()
-                        : RefreshIndicator(
-                            onRefresh: () =>
-                                tab == 0 ? load(refresh: true) : switchTab(1),
-                            child: ListView.builder(
-                              controller: tab == 0 ? scroll : null,
-                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                              itemCount:
-                                  (tab == 0 ? items.length : saved.length) + 2,
-                              itemBuilder: (context, index) {
-                                final list = tab == 0 ? items : saved;
-                                if (index == 0) {
-                                  return centered(
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 30,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            tab == 0
-                                                ? 'A little more perspective.'
-                                                : 'Worth coming back to.',
-                                            style: const TextStyle(
-                                              fontSize: 30,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: -1.1,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 10),
-                                          Text(
-                                            tab == 0
-                                                ? 'Ideas, useful tools, and a moment outside.'
-                                                : 'Your saved discoveries, all in one place.',
-                                            style: TextStyle(
-                                              color: colors.onSurfaceVariant,
-                                              height: 1.5,
-                                            ),
-                                          ),
-                                          if (tab == 0)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                top: 20,
-                                              ),
-                                              child: Wrap(
-                                                spacing: 8,
-                                                runSpacing: 8,
-                                                children: [
-                                                  tag('AI & research'),
-                                                  tag('Developer tools'),
-                                                  tag('Landscape'),
-                                                ],
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }
-                                if (index == list.length + 1) {
-                                  return centered(
-                                    Padding(
-                                      padding: const EdgeInsets.all(24),
-                                      child: Column(
-                                        children: [
-                                          if (tab == 0 && busy)
-                                            const CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          if (tab == 0 && !busy) ...[
-                                            Text(
-                                              error ??
-                                                  (exhausted
-                                                      ? 'You’re caught up with the current collection.'
-                                                      : 'More to discover'),
-                                              textAlign: TextAlign.center,
-                                            ),
-                                            const SizedBox(height: 10),
-                                            OutlinedButton.icon(
-                                              onPressed: () => load(),
-                                              icon: const Icon(
-                                                Icons.arrow_downward,
-                                                size: 16,
-                                              ),
-                                              label: Text(
-                                                error != null
-                                                    ? 'Retry'
-                                                    : 'Find more',
-                                              ),
-                                            ),
-                                          ],
-                                          if (tab == 1 && saved.isEmpty)
-                                            const Text(
-                                              'Save something that catches your eye.',
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }
-                                final row = list[index - 1];
-                                return centered(
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: contentCard(row),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
+                    child: tab == 2 ? settingsView() : collectionView(),
                   ),
                 ],
               ),
@@ -503,9 +419,315 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   selectedIcon: Icon(Icons.bookmark),
                   label: 'Saved',
                 ),
-                NavigationDestination(icon: Icon(Icons.tune), label: 'Sources'),
+                NavigationDestination(
+                  icon: Icon(Icons.tune),
+                  label: 'Settings',
+                ),
               ],
             ),
+    );
+  }
+
+  void rememberAnchor(double start) {
+    final visible = <(String, double)>[];
+    for (final entry in keys.entries) {
+      final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top + box.size.height > start) visible.add((entry.key, top));
+    }
+    visible.sort((a, b) => a.$2.compareTo(b.$2));
+    anchor = visible.firstOrNull;
+    if (anchor != null) {
+      final row = items.where((r) => r['id'] == anchor!.$1).firstOrNull;
+      final day = row?['collection_day'] as String? ?? 'Earlier collection';
+      if (day != selectedDay && mounted) setState(() => selectedDay = day);
+    }
+  }
+
+  void restoreAnchor((String, double)? savedAnchor) {
+    if (savedAnchor == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      final box =
+          keys[savedAnchor.$1]?.currentContext?.findRenderObject()
+              as RenderBox?;
+      if (box == null || !box.attached) return;
+      final delta = box.localToGlobal(Offset.zero).dy - savedAnchor.$2;
+      scroll.jumpTo(
+        (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
+      );
+    });
+  }
+
+  Future<void> checkUpdates() async {
+    if (watermark == null || checkingUpdates || !active) return;
+    checkingUpdates = true;
+    try {
+      final data = await api.request(
+        '/updates?since=${Uri.encodeComponent(watermark!)}',
+      );
+      if (!mounted) return;
+      final known = items.map((r) => r['id']).toSet();
+      final added = (data['items'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((r) => !known.contains(r['id']))
+          .toList();
+      final oldAnchor = scroll.hasClients && scroll.offset > 20 ? anchor : null;
+      setState(() {
+        watermark = data['watermark'];
+        items.insertAll(0, added);
+        if (oldAnchor != null) newItems += added.length;
+      });
+      restoreAnchor(oldAnchor);
+    } catch (_) {
+      // The next stored-state check retries from the same watermark.
+    } finally {
+      checkingUpdates = false;
+    }
+  }
+
+  Future<void> fetchMore() async {
+    if (refreshing) return;
+    setState(() => refreshing = true);
+    final random = math.Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    refreshId ??=
+        '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+    try {
+      var result = await api.request(
+        '/refresh',
+        method: 'POST',
+        body: {'request_id': refreshId},
+      );
+      while (mounted && result['done'] != true) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        await checkUpdates();
+        result = await api.request('/refresh/$refreshId');
+      }
+      if (!mounted) return;
+      await checkUpdates();
+      await loadStatus();
+      message(
+        (result['sources'] as List)
+            .map(
+              (s) =>
+                  "${s['source']}: ${s['collected']} collected, ${s['pending']} pending, ${s['filtered']} filtered · ${s['state']}",
+            )
+            .join('\n'),
+      );
+      refreshId = null;
+    } catch (_) {
+      message(
+        'Collection status unavailable. Tap Fetch more to retry the same request.',
+      );
+    } finally {
+      if (mounted) setState(() => refreshing = false);
+    }
+  }
+
+  void jumpToDay(String day) {
+    final context = dayKeys[day]?.currentContext;
+    if (context != null) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 250),
+      );
+    }
+  }
+
+  Widget collectionView() {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final row in (tab == 0 ? items : saved)) {
+      if (row['disliked'] == true) continue;
+      final day = row['collection_day'] as String? ?? 'Earlier collection';
+      groups.putIfAbsent(day, () => []).add(row);
+    }
+    final days = groups.keys.toList()
+      ..sort(
+        (a, b) => a == 'Earlier collection'
+            ? 1
+            : b == 'Earlier collection'
+            ? -1
+            : b.compareTo(a),
+      );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (lastWidth != 0 && lastWidth != constraints.maxWidth && tab == 0) {
+          restoreAnchor(anchor);
+        }
+        lastWidth = constraints.maxWidth;
+        final wide = constraints.maxWidth >= 1000;
+        return Row(
+          children: [
+            if (wide && tab == 0)
+              SizedBox(
+                width: 145,
+                child: ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    const Text(
+                      'COLLECTION',
+                      style: TextStyle(fontSize: 10, letterSpacing: 1),
+                    ),
+                    const SizedBox(height: 16),
+                    for (final day in days)
+                      Container(
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              width: 2,
+                              color: day == selectedDay
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .outlineVariant,
+                            ),
+                          ),
+                        ),
+                        child: TextButton(
+                          onPressed: () => jumpToDay(day),
+                          child: Text(
+                            day,
+                            style: TextStyle(
+                              fontWeight: day == selectedDay
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: Column(
+                children: [
+                  if (!wide && days.isNotEmpty && tab == 0)
+                    DropdownButton<String>(
+                      value: days.contains(selectedDay)
+                          ? selectedDay
+                          : days.first,
+                      underline: const SizedBox.shrink(),
+                      items: days
+                          .map(
+                            (d) => DropdownMenuItem(value: d, child: Text(d)),
+                          )
+                          .toList(),
+                      onChanged: (day) {
+                        if (day != null) jumpToDay(day);
+                      },
+                    ),
+                  if (newItems > 0 && tab == 0)
+                    TextButton(
+                      onPressed: () {
+                        scroll.jumpTo(0);
+                        setState(() => newItems = 0);
+                      },
+                      child: Text('$newItems new items · Back to top'),
+                    ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: tab == 0 ? scroll : null,
+                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            tab == 0
+                                ? 'A little more perspective.'
+                                : 'Worth coming back to.',
+                            style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Ideas, useful tools, and a moment outside.',
+                          ),
+                          if (tab == 0)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                child: FilledButton.tonalIcon(
+                                  onPressed: refreshing ? null : fetchMore,
+                                  icon: refreshing
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.add),
+                                  label: Text(
+                                    refreshing
+                                        ? 'Collecting…'
+                                        : 'Fetch more for today',
+                                  ),
+                                ),
+                              ),
+                            ),
+                          for (final day in days) ...[
+                            Padding(
+                              key: tab == 0
+                                  ? dayKeys.putIfAbsent(day, () => GlobalKey())
+                                  : null,
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Text(
+                                day,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Waterfall(
+                              children: groups[day]!.map(contentCard).toList(),
+                            ),
+                          ],
+                          const SizedBox(height: 24),
+                          if (tab == 0 && busy)
+                            const Center(child: CircularProgressIndicator()),
+                          if (tab == 0 && !busy) ...[
+                            Text(
+                              error ??
+                                  (exhausted
+                                      ? 'You’re caught up with the stored collection.'
+                                      : 'More collected items available.'),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (!exhausted || error != null)
+                              Center(
+                                child: TextButton(
+                                  onPressed: load,
+                                  child: Text(
+                                    error != null
+                                        ? 'Retry'
+                                        : 'Load older items',
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -530,11 +752,12 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     final colors = Theme.of(context).colorScheme;
     final image = row['kind'] == 'image';
     final repo = row['kind'] == 'repository';
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final accent = image
-        ? const Color(0xff3c745b)
+        ? (dark ? const Color(0xff98d5b5) : const Color(0xff3c745b))
         : repo
-        ? const Color(0xffa15b30)
-        : const Color(0xff6262a1);
+        ? (dark ? const Color(0xffffb68b) : const Color(0xffa15b30))
+        : (dark ? const Color(0xffbfc1ff) : const Color(0xff6262a1));
     final key = tab == 0
         ? keys.putIfAbsent(row['id'], () => GlobalKey())
         : null;
@@ -746,9 +969,14 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Choose your sources and interests. Changes apply when you refresh the feed.',
+                'Choose your appearance, sources, and interests. Source changes apply to the next scheduled or manual pull.',
               ),
               const SizedBox(height: 24),
+              const AppearanceSettings(),
+              Text(
+                "Collection: ${status?['collection']?['timezone'] ?? '—'} · ${(status?['collection']?['times'] as List? ?? []).join(', ')}",
+              ),
+              const SizedBox(height: 16),
               ...list.map(
                 (source) => Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -781,7 +1009,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                           Text(source['config']['topics']),
                           const SizedBox(height: 8),
                           Text(
-                            '${source['count']} collected · every ${(source['config']['interval'] / 60).round()} minutes',
+                            '${source['count']} collected · scheduled or manual pulls',
                             style: const TextStyle(fontSize: 12),
                           ),
                           const SizedBox(height: 6),
@@ -804,7 +1032,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             ),
                           TextButton(
                             onPressed: () => editSource(source),
-                            child: const Text('Edit interests & interval'),
+                            child: const Text('Edit interests'),
                           ),
                         ],
                       ),
@@ -853,9 +1081,6 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   Future<void> editSource(dynamic source) async {
     final topics = TextEditingController(text: source['config']['topics']);
-    final minutes = TextEditingController(
-      text: (source['config']['interval'] ~/ 60).toString(),
-    );
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -867,13 +1092,6 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               controller: topics,
               decoration: const InputDecoration(
                 labelText: 'Topics, separated by commas',
-              ),
-            ),
-            TextField(
-              controller: minutes,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Refresh interval (minutes)',
               ),
             ),
           ],
@@ -891,22 +1109,16 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       ),
     );
     if (accepted == true) {
-      final interval = int.tryParse(minutes.text);
-      if (topics.text.trim().isEmpty ||
-          interval == null ||
-          interval < 1 ||
-          interval > 1440) {
-        message('Enter topics and an interval from 1 to 1440 minutes.');
+      if (topics.text.trim().isEmpty) {
+        message('Enter at least one topic.');
       } else {
         await updateSource(source, {
           ...source['config'],
           'topics': topics.text.trim(),
-          'interval': interval * 60,
         });
       }
     }
     topics.dispose();
-    minutes.dispose();
   }
 
   Future<void> editConnection() async {

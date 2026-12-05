@@ -2,11 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:human_attention/main.dart' as app;
+import 'package:human_attention/appearance.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('live feed, saved items, and source settings', (tester) async {
-    app.main();
+    await app.main();
     for (
       var i = 0;
       i < 30 && find.text('Open source').evaluate().isEmpty;
@@ -29,7 +30,7 @@ void main() {
     expect(find.byTooltip('Unsave'), findsWidgets);
     await tester.tap(find.byTooltip('Unsave').first);
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('Sources').first);
+    await tester.tap(find.text('Settings').first);
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(seconds: 1));
     await tester.pump();
@@ -37,6 +38,21 @@ void main() {
     expect(find.text('GITHUB'), findsOneWidget);
     expect(find.text('ARXIV'), findsOneWidget);
     expect(find.byType(Switch), findsWidgets);
+    await tester.ensureVisible(find.text('Dark'));
+    await tester.tap(find.text('Dark'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Purple'));
+    await tester.pump(const Duration(milliseconds: 400));
+    final restored = Appearance();
+    await restored.restore();
+    expect(restored.mode, ThemeMode.dark);
+    expect(restored.accent, 'Purple');
+    expect(
+      Theme.of(tester.element(find.text('Appearance'))).brightness,
+      Brightness.dark,
+    );
+    await tester.tap(find.text('Reset appearance'));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

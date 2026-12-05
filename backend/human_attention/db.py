@@ -60,5 +60,6 @@ def initialize():
         CREATE TABLE IF NOT EXISTS source_buffers (
           source text PRIMARY KEY REFERENCES sources(id), cursor jsonb, staged jsonb NOT NULL DEFAULT '[]',
           exhausted boolean NOT NULL DEFAULT false);
+        INSERT INTO collection_requests SELECT DISTINCT request,kind,day FROM collection_runs ON CONFLICT DO NOTHING;
         CREATE INDEX IF NOT EXISTS items_collection ON items(collection_day DESC,batch DESC);
         """)
