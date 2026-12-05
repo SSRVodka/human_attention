@@ -84,17 +84,6 @@ class SourceAdapter(Protocol):
     ) -> FetchResult: ...
 
 
-class Decision(BaseModel):
-    relevance: float = Field(ge=0, le=1)
-    labels: list[str] = Field(default_factory=list)
-    explanation: str | None = None
-
-
-class EvaluationResult(Decision):
-    truncated: bool = False
-    provider_result: dict | None = None
-
-
 class ApplicationError(Exception):
     def __init__(self, status: int, message: str):
         self.status, self.message = status, message
@@ -109,6 +98,7 @@ class Feedback(BaseModel):
     saved: bool | None = None
     disliked: bool | None = None
     viewed: bool = False
+    rating: int | None = Field(default=None, ge=1, le=5)
 
 
 class Settings(BaseModel):
@@ -141,3 +131,4 @@ class ProviderSettings(BaseModel):
 
 class Refresh(BaseModel):
     request_id: UUID
+    source: str | None = None

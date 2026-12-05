@@ -20,11 +20,11 @@ def _file(path):
             "Cannot read server TOML configuration; check its syntax and permissions"
         ) from None
     if any(
-        not key.isupper() or not isinstance(value, (str, int, float, bool))
+        not key.isupper() or not isinstance(value, (str, int, float, bool, dict))
         for key, value in values.items()
     ):
         raise ValueError(
-            "Server TOML requires uppercase option names and scalar values"
+            "Server TOML requires uppercase option names and scalar or table values"
         )
     return values
 
@@ -50,3 +50,14 @@ def provider_unavailable(kind):
     if kind == "x" and not get("APIFY_TOKEN", "").strip():
         return "Configure APIFY_TOKEN in server.local.toml or the server environment, then restart API and workers."
     return None
+
+
+def section(name):
+    path = os.getenv(
+        "HUMAN_ATTENTION_CONFIG",
+        str(Path(__file__).resolve().parents[1] / "server.local.toml"),
+    )
+    value = _file(path).get(name, {})
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a TOML table")
+    return value

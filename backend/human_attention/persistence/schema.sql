@@ -13,11 +13,6 @@ CREATE TABLE IF NOT EXISTS item_origins (
   PRIMARY KEY(source,external));
 CREATE INDEX IF NOT EXISTS origins_item ON item_origins(item);
 CREATE TABLE IF NOT EXISTS item_urls (url text PRIMARY KEY, item text REFERENCES items(id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS evaluations (
-  item text REFERENCES items(id) ON DELETE CASCADE, hash text, source text REFERENCES sources(id), profile int, model text,
-  result jsonb, error text, due timestamptz DEFAULT now(), attempts int DEFAULT 0,
-  completed timestamptz, lease text, lease_until timestamptz,
-  PRIMARY KEY(item,hash,source,profile,model));
 CREATE TABLE IF NOT EXISTS sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), created timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS pages (
   session uuid REFERENCES sessions(id) ON DELETE CASCADE, position int, payload jsonb NOT NULL,
@@ -36,3 +31,25 @@ CREATE TABLE IF NOT EXISTS source_buffers (
 CREATE INDEX IF NOT EXISTS items_collection ON items(collection_day DESC,batch DESC);
 CREATE TABLE IF NOT EXISTS thumbnail_cache (
   key text PRIMARY KEY, body bytea, mime text, error text, accessed timestamptz NOT NULL DEFAULT now());
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+ request text PRIMARY KEY REFERENCES collection_requests(request) ON DELETE CASCADE,
+ context jsonb NOT NULL, deadline timestamptz NOT NULL, done boolean NOT NULL DEFAULT false);
+CREATE TABLE IF NOT EXISTS publications (
+ item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ ready boolean NOT NULL DEFAULT false, changed timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS analysis_jobs (
+ item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ request text REFERENCES collection_requests(request) ON DELETE CASCADE,
+ context jsonb NOT NULL, input jsonb NOT NULL, state text NOT NULL DEFAULT 'pending',
+ result jsonb, error text, attempts int NOT NULL DEFAULT 0, due timestamptz NOT NULL DEFAULT now(),
+ deadline timestamptz NOT NULL, lease text, lease_until timestamptz,
+ changed timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS discovery_jobs (
+ request text PRIMARY KEY REFERENCES collection_requests(request) ON DELETE CASCADE,
+ state text NOT NULL DEFAULT 'pending', calls int NOT NULL DEFAULT 0, transcript jsonb NOT NULL DEFAULT '[]',
+ evidence jsonb NOT NULL DEFAULT '[]', lease text, lease_until timestamptz, error text);
+CREATE TABLE IF NOT EXISTS ratings (
+ item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ score int NOT NULL CHECK(score BETWEEN 1 AND 5),
+ changed timestamptz NOT NULL DEFAULT clock_timestamp());

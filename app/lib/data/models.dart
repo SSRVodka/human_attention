@@ -15,7 +15,12 @@ class FeedItem {
       width = (json['width'] as num?)?.toDouble() ?? 16,
       height = (json['height'] as num?)?.toDouble() ?? 9,
       stars = (json['stars'] as num?)?.toInt() ?? 0,
-      relevance = (json['evaluation']?['relevance'] as num?)?.toDouble(),
+      relevance = (json['evaluation']?['quality'] as num?)?.toDouble(),
+      summary = (json['evaluation']?['summary'] as List? ?? []).join(' '),
+      category = json['category'] ?? '',
+      analysisState = json['analysis_state'],
+      canAnalyze = json['can_analyze'] == true,
+      rating = json['rating'] as int?,
       saved = json['saved'] == true,
       disliked = json['disliked'] == true,
       viewed = json['viewed'] == true;
@@ -35,6 +40,10 @@ class FeedItem {
   final double height;
   final int stars;
   final double? relevance;
+  final String summary, category;
+  String? analysisState;
+  bool canAnalyze;
+  int? rating;
   bool saved;
   bool disliked;
   bool viewed;
@@ -47,10 +56,14 @@ class FeedPage {
           .toList(),
       cursor = json['cursor'],
       watermark = json['watermark'],
-      exhausted = json['exhausted'] ?? false;
+      exhausted = json['exhausted'] ?? false,
+      phase = json['activity']?['phase'] ?? 'idle',
+      day = json['day'];
   final List<FeedItem> items;
   final String? cursor, watermark;
   final bool exhausted;
+  final String phase;
+  final String? day;
 }
 
 class SourceEntry {
@@ -107,13 +120,16 @@ class ServerStatus {
 
 class RefreshResult {
   RefreshResult.fromJson(Map<String, dynamic> json)
-    : done = json['done'] == true,
+    : accepted = json['accepted'] ?? true,
+      phase = json['phase'] ?? 'collecting',
+      done = json['done'] == true,
       summary = (json['sources'] as List? ?? [])
           .map(
             (s) =>
                 "${s['source']}: ${s['collected']} collected, ${s['pending']} pending, ${s['filtered']} filtered · ${s['state']}",
           )
           .join('\n');
-  final bool done;
+  final bool done, accepted;
+  final String phase;
   final String summary;
 }

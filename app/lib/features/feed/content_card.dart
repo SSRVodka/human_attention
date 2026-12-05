@@ -16,6 +16,8 @@ class ContentCard extends StatelessWidget {
     required this.onOpen,
     required this.onDownload,
     required this.onFeedback,
+    this.onAnalyze,
+    this.onRating,
   });
   final FeedItem row;
   final Key? cardKey;
@@ -26,6 +28,8 @@ class ContentCard extends StatelessWidget {
   final double? progress;
   final VoidCallback onOpen, onDownload;
   final void Function(String, bool) onFeedback;
+  final VoidCallback? onAnalyze;
+  final ValueChanged<int>? onRating;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -120,17 +124,26 @@ class ContentCard extends StatelessWidget {
                 if (row.text.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      row.text,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        height: 1.6,
-                        fontSize: 14,
-                      ),
-                    ),
+                    child: row.category == 'literature' || row.source == 'arxiv'
+                        ? ExpandableAbstract(text: row.text)
+                        : Text(
+                            row.summary.isNotEmpty ? row.summary : row.text,
+                            maxLines: row.summary.isNotEmpty ? null : 4,
+                            overflow: row.summary.isNotEmpty
+                                ? null
+                                : TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              height: 1.6,
+                              fontSize: 14,
+                            ),
+                          ),
                   ),
+                if ((row.category == 'literature' || row.source == 'arxiv') &&
+                    row.summary.isNotEmpty) ...[
+                  const Divider(),
+                  Text(row.summary, style: const TextStyle(height: 1.5)),
+                ],
                 Padding(
                   padding: const EdgeInsets.only(top: 13),
                   child: Text(
@@ -152,7 +165,7 @@ class ContentCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'Relevance ${(row.relevance! * 100).round()}%',
+                      'Quality ${row.relevance!.round()}/100',
                       style: TextStyle(fontSize: 11, color: colors.primary),
                     ),
                   ),
@@ -161,14 +174,15 @@ class ContentCard extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 10, 8),
-            child: Row(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton.icon(
                   onPressed: onOpen,
                   icon: const Icon(Icons.north_east, size: 15),
                   label: const Text('Open source'),
                 ),
-                const Spacer(),
                 if (image && row.original != null)
                   downloading
                       ? SizedBox(
@@ -184,16 +198,34 @@ class ContentCard extends StatelessWidget {
                           onPressed: onDownload,
                           icon: const Icon(Icons.download_outlined, size: 20),
                         ),
-                IconButton(
-                  tooltip: 'Less like this',
-                  onPressed: () =>
-                      onFeedback('disliked', !(row.disliked == true)),
+                if (row.canAnalyze || row.analysisState == 'pending')
+                  IconButton(
+                    tooltip: row.analysisState == 'pending'
+                        ? 'Analysis in progress'
+                        : 'Analyze with AI',
+                    onPressed: row.analysisState == 'pending'
+                        ? null
+                        : onAnalyze,
+                    icon: Icon(
+                      row.analysisState == 'pending'
+                          ? Icons.hourglass_top
+                          : Icons.auto_awesome_outlined,
+                      size: 20,
+                    ),
+                  ),
+                PopupMenuButton<int>(
+                  tooltip: row.rating == null
+                      ? 'Rate usefulness'
+                      : 'Your rating: ${row.rating}/5',
+                  onSelected: onRating,
                   icon: Icon(
-                    row.disliked == true
-                        ? Icons.visibility_off
-                        : Icons.remove_circle_outline,
+                    row.rating == null ? Icons.star_outline : Icons.star,
                     size: 20,
                   ),
+                  itemBuilder: (_) => [
+                    for (var n = 1; n <= 5; n++)
+                      PopupMenuItem(value: n, child: Text('$n / 5')),
+                  ],
                 ),
                 IconButton(
                   key: ValueKey('save-${row.id}'),
@@ -211,4 +243,38 @@ class ContentCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class ExpandableAbstract extends StatefulWidget {
+  const ExpandableAbstract({super.key, required this.text});
+  final String text;
+  @override
+  State<ExpandableAbstract> createState() => _ExpandableAbstractState();
+}
+
+class _ExpandableAbstractState extends State<ExpandableAbstract> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: () => setState(() => expanded = !expanded),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.text,
+          maxLines: expanded ? null : 5,
+          overflow: expanded ? null : TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            height: 1.6,
+            fontSize: 14,
+          ),
+        ),
+        Text(
+          expanded ? 'Collapse abstract' : 'Expand abstract',
+          style: const TextStyle(fontSize: 11),
+        ),
+      ],
+    ),
+  );
 }

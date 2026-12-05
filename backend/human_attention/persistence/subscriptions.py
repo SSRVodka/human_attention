@@ -120,10 +120,7 @@ def status(model):
                 (row["id"],),
             ).fetchone()["n"]
         pending = c.execute(
-            """SELECT count(*) n FROM evaluations e JOIN items i ON i.id=e.item
-          JOIN sources s ON s.id=e.source WHERE e.model=%s AND e.result IS NULL AND e.hash=i.hash
-          AND e.profile=s.version AND (s.config->>'enabled')::boolean""",
-            (model,),
+            "SELECT count(*) n FROM analysis_jobs WHERE state='pending'"
         ).fetchone()["n"]
         return {"sources": rows, "ai": model, "pending_evaluations": pending}
 

@@ -20,7 +20,7 @@ def config():
     return {
         "timezone": runtime.get("COLLECTION_TIMEZONE", "Asia/Shanghai"),
         "times": times,
-        "daily_limit": int(runtime.get("DAILY_SOURCE_LIMIT", "100")),
+        "daily_limit": int(runtime.get("SCHEDULED_SOURCE_BATCH", "20")),
         "manual_batch": int(runtime.get("MANUAL_SOURCE_BATCH", "10")),
     }
 
@@ -33,9 +33,9 @@ def today(now=None):
     )
 
 
-def authorize(request, kind, day):
+def authorize(request, kind, day, source=None):
     settings = config()
-    name = "DAILY_SOURCE_LIMIT" if kind == "scheduled" else "MANUAL_SOURCE_BATCH"
+    name = "SCHEDULED_SOURCE_BATCH" if kind == "scheduled" else "MANUAL_SOURCE_BATCH"
     default = settings["daily_limit" if kind == "scheduled" else "manual_batch"]
     budgets = {
         s["id"]: max(
@@ -48,8 +48,11 @@ def authorize(request, kind, day):
             ),
         )
         for s in store.enabled_sources()
+        if source is None or s["id"] == source
     }
-    store.authorize(request, kind, day, budgets)
+    from ..adapters.ai.tasks import context
+
+    return store.authorize(request, kind, day, budgets, context())
 
 
 def schedule(previous, now):
@@ -107,8 +110,4 @@ def collect_once(client):
 
 
 def results(request):
-    from ..adapters import ai
-
-    return store.results(
-        request, ai.identity(), float(runtime.get("AI_THRESHOLD", ".5"))
-    )
+    return store.results(request)

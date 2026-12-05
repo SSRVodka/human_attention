@@ -37,24 +37,7 @@ def admit(c, row, run, day):
         key = matches[0]["id"]
         for match in matches[1:]:
             merge(c, key, match["id"])
-        stored = c.execute(
-            "SELECT source,profile FROM items WHERE id=%s", (key,)
-        ).fetchone()
-        # The first owner supplies AI interests; overlapping subscriptions record provenance.
-        if stored["source"] == source:
-            row = {**row, "id": key, "url": url}
-            c.execute(
-                """UPDATE items SET url=%s,data=%s,hash=%s,profile=%s,fetched=now(),published=%s
-              WHERE id=%s""",
-                (
-                    url,
-                    Jsonb(row),
-                    content_hash(row),
-                    run["version"],
-                    row.get("published"),
-                    key,
-                ),
-            )
+        # Rediscovery adds provenance/aliases without rewriting the original card.
     else:
         key = external
         row = {**row, "url": url}

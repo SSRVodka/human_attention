@@ -53,6 +53,61 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+  testWidgets(
+    'rating replaces removal and literature retains expandable abstract',
+    (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      int? rating;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 360,
+                child: ContentCard(
+                  row: FeedItem.fromJson({
+                    'id': 'paper',
+                    'source': 'arxiv',
+                    'category': 'literature',
+                    'text': 'Original abstract. ' * 30,
+                    'evaluation': {
+                      'quality': 80,
+                      'summary': ['AI summary.'],
+                    },
+                  }),
+                  thumbnail: '',
+                  scroll: scroll,
+                  viewport: GlobalKey(),
+                  downloading: false,
+                  onOpen: () {},
+                  onDownload: () {},
+                  onFeedback: (_, _) {},
+                  onRating: (value) {
+                    rating = value;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byTooltip('Less like this'), findsNothing);
+      expect(find.text('AI summary.'), findsOneWidget);
+      expect(find.text('Quality 80/100'), findsOneWidget);
+      await tester.tap(find.text('Expand abstract'));
+      await tester.pump();
+      expect(find.text('Collapse abstract'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Rate usefulness'));
+      await tester.tap(find.byTooltip('Rate usefulness'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('4 / 5'));
+      await tester.pumpAndSettle();
+      expect(rating, 4);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('appearance survives a new controller and resets locally', () async {
     SharedPreferences.setMockInitialValues({});
     final first = Appearance();

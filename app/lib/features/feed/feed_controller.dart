@@ -13,6 +13,24 @@ class FeedController extends ChangeNotifier {
   List<FeedItem> items = [], saved = [];
   String? cursor, watermark, error, refreshId;
   bool busy = false, exhausted = false, refreshing = false, checking = false;
+  String phase = 'idle';
+  int minimumQuality = 0;
+  bool includeUnscored = true;
+  List<FeedItem> get visibleItems => items
+      .where(
+        (r) => r.relevance == null
+            ? includeUnscored
+            : r.relevance! >= minimumQuality,
+      )
+      .toList();
+  void filter(int minimum, bool unscored) {
+    beforePrepend?.call();
+    minimumQuality = minimum;
+    includeUnscored = unscored;
+    changed();
+    afterPrepend?.call();
+  }
+
   bool _disposed = false;
   int _generation = 0;
   VoidCallback? beforePrepend, afterPrepend;
@@ -45,6 +63,7 @@ class FeedController extends ChangeNotifier {
       final known = items.map((r) => r.id).toSet();
       items.addAll(page.items.where((r) => known.add(r.id)));
       watermark ??= page.watermark;
+      phase = page.phase;
       cursor = page.cursor;
       exhausted = page.exhausted;
     } catch (e) {
@@ -91,8 +110,27 @@ class FeedController extends ChangeNotifier {
       if (_disposed || current != _generation) return;
       final added = mixNewCards(page.items, items);
       watermark = page.watermark;
-      if (added.isEmpty) return;
+      final phaseChanged = phase != page.phase;
+      phase = page.phase;
+      final incoming = {for (final row in page.items) row.id: row};
+      final hasUpdates = items.any((r) => incoming.containsKey(r.id));
+      final expired = items.any(
+        (r) => r.canAnalyze && page.day != null && r.collectionDay != page.day,
+      );
+      if (added.isEmpty && !hasUpdates && !expired) {
+        if (phaseChanged) changed();
+        return;
+      }
       beforePrepend?.call();
+      for (var i = 0; i < items.length; i++) {
+        items[i] = incoming[items[i].id] ?? items[i];
+        if (page.day != null && items[i].collectionDay != page.day) {
+          items[i].canAnalyze = false;
+        }
+      }
+      for (var i = 0; i < saved.length; i++) {
+        saved[i] = incoming[saved[i].id] ?? saved[i];
+      }
       items.insertAll(0, added);
       changed();
       afterPrepend?.call();
@@ -103,8 +141,8 @@ class FeedController extends ChangeNotifier {
     }
   }
 
-  Future<String?> refresh() async {
-    if (refreshing) return null;
+  Future<String?> refresh({String? source}) async {
+    if (refreshing || phase != 'idle') return null;
     refreshing = true;
     changed();
     final bytes = List.generate(16, (_) => Random.secure().nextInt(256));
@@ -114,22 +152,42 @@ class FeedController extends ChangeNotifier {
     refreshId ??=
         '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
     try {
-      var result = await repository.refresh(refreshId!);
-      while (!_disposed && !result.done) {
-        await Future<void>.delayed(const Duration(seconds: 2));
-        if (_disposed) return null;
-        await checkUpdates();
-        result = await repository.refreshStatus(refreshId!);
-      }
+      final result = source == null
+          ? await repository.refresh(refreshId!)
+          : await repository.refreshSource(refreshId!, source);
       if (_disposed) return null;
-      await checkUpdates();
+      phase = result.done ? 'idle' : result.phase;
       refreshId = null;
-      return result.summary;
+      return result.accepted
+          ? 'Refresh accepted'
+          : 'Already updating · ${result.phase}';
     } catch (_) {
       return 'Collection status unavailable. Refresh to retry the same request.';
     } finally {
       refreshing = false;
       changed();
     }
+  }
+
+  Future<void> analyze(FeedItem item) async {
+    if (!item.canAnalyze || item.analysisState == 'pending') return;
+    item.analysisState = 'pending';
+    changed();
+    try {
+      await repository.analyze(item.id);
+      item.canAnalyze = false;
+      phase = 'analyzing';
+    } catch (_) {
+      item.analysisState = null;
+      rethrow;
+    } finally {
+      changed();
+    }
+  }
+
+  Future<void> rate(FeedItem item, int score) async {
+    await repository.rate(item.id, score);
+    item.rating = score;
+    changed();
   }
 }

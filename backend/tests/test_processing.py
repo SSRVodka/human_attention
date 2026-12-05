@@ -1,0 +1,365 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from human_attention.api import app
+from human_attention.adapters import ai, sources, tools
+from human_attention.adapters.ai import tasks, general
+from human_attention.application import collection, evaluation, feed
+from human_attention.domain.contracts import ContentItem, FetchResult
+from human_attention.persistence import database as db, pipeline
+
+
+def setup(monkeypatch, kind="rss", mode="off", count=3, stamps=None):
+    monkeypatch.setenv("AI_PROVIDER", mode)
+    monkeypatch.setenv("AI_SEARCH_CALLS", "0")
+    client = TestClient(app)
+    if kind == "rss":
+        client.put("/providers/rss", json={"enabled": True})
+        source = client.post(
+            "/subscriptions", json={"name": "News", "url": "https://example.org/rss"}
+        ).json()["id"]
+    else:
+        source = kind
+    with db.connect() as c:
+        c.execute(
+            "UPDATE sources SET config=jsonb_set(config,'{enabled}',to_jsonb(id=%s))",
+            (source,),
+        )
+
+    def fetch(src, cursor, h):
+        return FetchResult(
+            [
+                ContentItem.model_validate(
+                    sources.item(
+                        source,
+                        n,
+                        "article",
+                        f"Item {n}",
+                        f"https://example.org/{n}",
+                        "Original abstract",
+                        published=stamps[n] if stamps else None,
+                    )
+                )
+                for n in range(count)
+            ],
+            None,
+            True,
+        )
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    return client, source
+
+
+def drain():
+    for _ in range(20):
+        if not collection.collect_once(None):
+            return
+    pytest.fail("Collection did not finish")
+
+
+@pytest.mark.parametrize("mode", ["off", "openjev", "general"])
+@pytest.mark.parametrize("kind", ["rss", "arxiv", "github", "wallpaper"])
+@pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+def test_publication_matrix(monkeypatch, mode, kind, trigger):
+    client, source = setup(monkeypatch, kind, mode)
+    collection.authorize("run", trigger, collection.today())
+    drain()
+    needs = (mode == "openjev" and kind == "rss") or (
+        mode == "general" and kind in ("rss", "arxiv") and trigger == "scheduled"
+    )
+    assert len(feed.page()["items"]) == (0 if needs and trigger == "scheduled" else 3)
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) n FROM analysis_jobs").fetchone()["n"] == (
+            3 if needs else 0
+        )
+    monkeypatch.setattr(
+        ai,
+        "analyze",
+        lambda h, rows: {
+            r["item"]: {"quality": 12, "summary": ["Summary."]} for r in rows
+        },
+    )
+    while evaluation.evaluate_once(None):
+        pass
+    cards = feed.page()["items"]
+    assert len(cards) == 3 and all(r["text"] == "Original abstract" for r in cards)
+    assert not pipeline.activity()["busy"]
+    if needs:
+        assert all(
+            r["evaluation"]["quality"] == 12 for r in cards
+        )  # No server score filtering.
+
+
+def test_news_age_undated_dedup_and_legacy_immutable(monkeypatch):
+    now = datetime.now(timezone.utc)
+    stamps = [(now - timedelta(days=30)).isoformat(), now.isoformat(), None]
+    client, source = setup(monkeypatch, stamps=stamps)
+    collection.authorize("first", "manual", collection.today())
+    drain()
+    assert len(feed.page()["items"]) == 2
+    with db.connect() as c:
+        c.execute("UPDATE items SET collection_day=collection_day-1")
+
+    def changed(src, cursor, h):
+        return FetchResult(
+            [
+                ContentItem.model_validate(
+                    sources.item(
+                        source,
+                        2,
+                        "article",
+                        "Replacement",
+                        "https://example.org/moved",
+                        "Changed",
+                    )
+                )
+            ],
+            None,
+            True,
+        )
+
+    monkeypatch.setattr(sources, "fetch", changed)
+    collection.authorize("again", "manual", collection.today())
+    drain()
+    cards = feed.page()["items"]
+    assert len(cards) == 2 and all(
+        r["legacy"] and r["text"] == "Original abstract" for r in cards
+    )
+    assert any(r["published"] is None for r in cards)
+
+
+def test_manual_analysis_busy_atomic_ack_midnight_and_reference_rating(monkeypatch):
+    client, source = setup(monkeypatch, mode="general", count=1)
+    request = "00000000-0000-4000-8000-000000000001"
+    assert client.post(
+        "/refresh", json={"request_id": request, "source": source}
+    ).json()["accepted"]
+    with ThreadPoolExecutor(2) as pool:
+        rejected = list(
+            pool.map(
+                lambda n: collection.authorize(str(n), "manual", collection.today()),
+                range(2),
+            )
+        )
+    assert all(not r["accepted"] for r in rejected)
+    drain()
+    card = feed.page()["items"][0]
+    assert card["can_analyze"] and card["evaluation"] is None
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: evaluation.request(card["id"]), range(2)))
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) n FROM analysis_jobs").fetchone()["n"] == 1
+    assert not collection.authorize("busy", "manual", collection.today())["accepted"]
+    since = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        ai,
+        "analyze",
+        lambda h, rows: {
+            r["item"]: {"quality": 75, "summary": ["Summary."]} for r in rows
+        },
+    )
+    with db.connect() as c:
+        c.execute("UPDATE items SET collection_day=collection_day-1")
+    assert evaluation.evaluate_once(
+        None
+    )  # Already started work completes after rollover.
+    result = feed.updates(since)["items"][0]
+    assert result["id"] == card["id"] and result["legacy"] and not result["can_analyze"]
+    assert client.patch("/items/" + card["id"], json={"rating": 4}).status_code == 200
+    exported = json.loads(client.get("/ratings/export").text.strip())
+    assert exported["score"] == 4 and exported["content"]["title"] == "Item 0"
+    assert exported["result"]["quality"] == 75
+
+
+def test_partial_batch_retries_and_deadline_release(monkeypatch):
+    _, source = setup(monkeypatch, mode="general", count=2)
+    collection.authorize("run", "scheduled", collection.today())
+    drain()
+    seen = []
+
+    def analyze(h, rows):
+        seen.append([r["item"] for r in rows])
+        return (
+            {rows[0]["item"]: {"quality": 80, "summary": []}} if len(seen) == 1 else {}
+        )
+
+    monkeypatch.setattr(ai, "analyze", analyze)
+    for _ in range(3):
+        evaluation.evaluate_once(None)
+        with db.connect() as c:
+            c.execute("UPDATE analysis_jobs SET due=now()")
+    assert len(seen[0]) == 2 and len(seen[1]) == len(seen[2]) == 1
+    assert len(feed.page()["items"]) == 2
+    assert sum(r["evaluation"] is None for r in feed.page()["items"]) == 1
+    assert not pipeline.activity()["busy"]
+    collection.authorize("timeout", "manual", collection.today())
+    with db.connect() as c:
+        c.execute("UPDATE pipeline_runs SET deadline=now()-interval '1 second'")
+    assert not pipeline.activity()["busy"]
+
+
+def test_stale_analysis_lease_and_config_snapshot(monkeypatch):
+    setup(monkeypatch, mode="general", count=1)
+    collection.authorize("run", "scheduled", collection.today())
+    drain()
+    first = pipeline.claim_analysis()
+    monkeypatch.setenv("AI_PROVIDER", "openjev")
+    with db.connect() as c:
+        c.execute("UPDATE analysis_jobs SET lease_until=now()-interval '1 second'")
+    second = pipeline.claim_analysis()
+    assert second[0]["context"]["mode"] == "general"
+    pipeline.finish_analysis(first, {first[0]["item"]: {"quality": 99}}, None)
+    assert feed.page()["items"] == []
+    pipeline.finish_analysis(
+        second, {second[0]["item"]: {"quality": 20, "summary": []}}, None
+    )
+    assert feed.page()["items"][0]["evaluation"]["quality"] == 20
+
+
+def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
+    setup(monkeypatch, mode="general", count=1)
+    monkeypatch.setenv("AI_SEARCH_CALLS", "1")
+    monkeypatch.setattr(
+        tools,
+        "catalog",
+        lambda *args: (
+            [{"type": "function", "function": {"name": "search"}}],
+            {"search": ("fake", "search")},
+        ),
+    )
+    monkeypatch.setattr(
+        tools,
+        "invoke",
+        lambda *args: {
+            "results": [
+                {
+                    "url": "https://news.example/new",
+                    "title": "Evidence title",
+                    "content": "Evidence content",
+                }
+            ]
+        },
+    )
+    calls = []
+
+    def chat(h, context, messages, definitions=None):
+        calls.append(definitions)
+        if definitions:
+            return {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "call1",
+                        "type": "function",
+                        "function": {"name": "search", "arguments": '{"query":"AI"}'},
+                    }
+                ],
+            }
+        return {
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "items": [
+                        {
+                            "url": "https://news.example/new",
+                            "title": "Generated title",
+                            "category": "news",
+                            "quality": 90,
+                        },
+                        {
+                            "url": "https://invented.example/no",
+                            "title": "Invented",
+                            "category": "news",
+                            "quality": 99,
+                        },
+                    ]
+                }
+            ),
+        }
+
+    from human_attention.application import discovery
+
+    monkeypatch.setattr(discovery, "chat", chat)
+    monkeypatch.setattr(
+        ai,
+        "analyze",
+        lambda h, rows: {r["item"]: {"quality": 80, "summary": []} for r in rows},
+    )
+    collection.authorize("daily", "scheduled", collection.today())
+    drain()
+    for _ in range(5):
+        evaluation.evaluate_once(None)
+    assert len(calls) == 2
+    cards = feed.page()["items"]
+    assert len(cards) == 2 and any(r["title"] == "Evidence title" for r in cards)
+    assert not pipeline.activity()["busy"]
+    with db.connect() as c:
+        assert c.execute("SELECT calls FROM discovery_jobs").fetchone()["calls"] == 1
+
+
+def test_skills_scoped_and_partial_result_validation(monkeypatch):
+    monkeypatch.setattr(
+        tasks.config,
+        "section",
+        lambda _: {"quality": {"skill": "must not reach Jev", "tools": ["search"]}},
+    )
+    assert set(tasks.context()["tasks"]["quality"]) == {"prompt"}
+    with pytest.raises(ValueError):
+        general.validate({"quality": 120})
+    with pytest.raises(ValueError):
+        general.validate({"quality": 80, "summary": ["Sentence."] * 6})
+
+
+def test_mcp_allowlist_credentials_and_evidence(monkeypatch):
+    from types import SimpleNamespace
+
+    servers = {
+        "search": {
+            "enabled": True,
+            "token_env": "TEST_SEARCH_TOKEN",
+            "tools": ["find", "forbidden"],
+        }
+    }
+    monkeypatch.setattr(tools.config, "section", lambda name: servers)
+    monkeypatch.delenv("TEST_SEARCH_TOKEN", raising=False)
+    seen = []
+
+    async def remote(server, name=None, arguments=None):
+        seen.append(name)
+        return [
+            SimpleNamespace(
+                name="find", description="Search", inputSchema={"type": "object"}
+            ),
+            SimpleNamespace(name="forbidden", description="Other", inputSchema={}),
+        ]
+
+    monkeypatch.setattr(tools, "remote", remote)
+    assert tools.catalog(["search__find"], [])[0] == [] and seen == []
+    monkeypatch.setenv("TEST_SEARCH_TOKEN", "test-only")
+    definitions, routes = tools.catalog(["search__find", "local_github"], ["github"])
+    assert set(routes) == {"search__find", "local_github"}
+    assert len(definitions) == 2 and seen == [None]
+    rows = tools.evidence(
+        {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {
+                            "results": [
+                                {
+                                    "url": "https://example.org/article",
+                                    "title": "Article",
+                                }
+                            ]
+                        }
+                    ),
+                }
+            ]
+        }
+    )
+    assert rows[0]["url"] == "https://example.org/article"

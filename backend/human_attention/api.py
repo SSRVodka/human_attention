@@ -78,8 +78,9 @@ def options(source: str):
 
 @app.post("/refresh")
 def refresh(body: Refresh):
-    collection.authorize(str(body.request_id), "manual", collection.today())
-    return collection.results(str(body.request_id))
+    return collection.authorize(
+        str(body.request_id), "manual", collection.today(), body.source
+    )
 
 
 @app.get("/refresh/{request_id}")
@@ -107,3 +108,24 @@ def original(item_id: str):
 @app.put("/providers/{kind}")
 def provider_settings(kind: str, body: ProviderSettings):
     return subscriptions.provider_settings(kind, body.enabled)
+
+
+@app.post("/items/{item_id}/analysis")
+def analyze(item_id: str):
+    from .application import evaluation
+
+    return evaluation.request(item_id)
+
+
+@app.get("/ratings/export")
+def export_ratings():
+    import json
+    from .application.feed import export_ratings
+
+    return Response(
+        "".join(
+            json.dumps(row, default=str, ensure_ascii=False) + "\n"
+            for row in export_ratings()
+        ),
+        media_type="application/x-ndjson",
+    )

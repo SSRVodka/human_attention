@@ -13,6 +13,14 @@ class MemoryRepository extends Repository {
   final subscriptions = <Map<String, dynamic>>[];
   final pending = Completer<RefreshResult>();
   bool fail = true;
+  int? quality;
+  int analyses = 0;
+  String day = "2026-12-05";
+  @override
+  Future<void> analyze(String id) async {
+    analyses++;
+  }
+
   @override
   Future<FeedPage> page(String? cursor) async => FeedPage.fromJson({
     'items': [],
@@ -25,9 +33,16 @@ class MemoryRepository extends Repository {
     'items': [
       for (final source in ['a', 'b', 'c'])
         for (var n = 0; n < 3; n++)
-          {'id': '$source$n', 'source': source, 'collection_day': '2026-12-05'},
+          {
+            'id': '$source$n',
+            'source': source,
+            'collection_day': '2026-12-05',
+            'can_analyze': true,
+            if (quality != null && n == 0) 'evaluation': {'quality': quality},
+          },
     ],
     'watermark': 'next',
+    'day': day,
   });
   @override
   Future<RefreshResult> refresh(String id) async {
@@ -77,6 +92,8 @@ void main() {
         RefreshResult.fromJson({'done': true, 'sources': []}),
       );
       await retry;
+      expect(controller.items, isEmpty); // The spinner ends at acknowledgement.
+      await controller.checkUpdates();
       expect(controller.items.length, 9);
       expect(
         controller.items.take(3).map((r) => r.source).toSet().length,
@@ -90,6 +107,34 @@ void main() {
       repository.dispose();
     },
   );
+
+  test('annotations keep order, filters include unscored, analysis is single-flight', () async {
+    final repository = MemoryRepository();
+    final controller = FeedController(repository);
+    await controller.load();
+    await controller.checkUpdates();
+    final order = controller.items.map((r) => r.id).toList();
+    var anchors = 0;
+    controller.afterPrepend = () {
+      anchors++;
+    };
+    repository.quality = 80;
+    await controller.checkUpdates();
+    expect(controller.items.map((r) => r.id), order);
+    expect(anchors, 1);
+    controller.filter(70, true);
+    expect(controller.visibleItems.length, 9);
+    controller.filter(70, false);
+    expect(controller.visibleItems.length, 3);
+    final card = controller.items.first;
+    await Future.wait([controller.analyze(card), controller.analyze(card)]);
+    expect(repository.analyses, 1);
+    repository.day = '2026-12-06';
+    await controller.checkUpdates();
+    expect(controller.items.every((r) => !r.canAnalyze), true);
+    controller.dispose();
+    repository.dispose();
+  });
 
   test(
     'subscription CRUD changes settings without triggering collection',

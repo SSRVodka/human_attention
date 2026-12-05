@@ -1,25 +1,23 @@
 from ..adapters import ai
-from ..persistence import evaluations
-from .retry import retry
+from ..adapters.ai.tasks import context
+from ..persistence import pipeline
+from .collection import today
+
+
+def request(item):
+    return pipeline.request_analysis(item, today(), context())
 
 
 def evaluate_once(client):
-    model = ai.identity()
-    if model == "off":
-        return False
-    row = evaluations.claim(model)
-    if row is None:
-        return False
-    result, failure = None, None
+    rows = pipeline.claim_analysis()
+    if not rows:
+        from .discovery import discover_once
+
+        return discover_once(client)
+    results, error = {}, None
     try:
-        result = ai.evaluate(
-            client,
-            row["data"],
-            row["config"].get("topics") or "Content from my subscribed feeds",
-        )
+        results = ai.analyze(client, rows)
     except Exception as exc:
-        failure = retry(exc, row["attempts"])
-    evaluations.finish(
-        row, result.model_dump() if result is not None else None, failure
-    )
+        error = type(exc).__name__ + "; analysis attempt failed"
+    pipeline.finish_analysis(rows, results, error)
     return True

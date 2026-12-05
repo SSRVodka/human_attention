@@ -1,5 +1,4 @@
 from human_attention.domain.ordering import mix
-from human_attention.domain.contracts import EvaluationResult
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -133,37 +132,47 @@ def test_model_contracts_and_errors(monkeypatch, provider):
     monkeypatch.setenv("AI_PROVIDER", provider)
     monkeypatch.setenv("AI_BASE_URL", "https://model.example/v1")
     monkeypatch.setenv("AI_MODEL", "test-model")
-    data = {"title": "Relevant paper", "text": "x" * 2000}
+    from human_attention.adapters.ai.tasks import context
+
+    rows = [
+        {
+            "item": "one",
+            "context": context(),
+            "input": {"title": "News", "text": "Body", "interests": "AI"},
+        }
+    ]
 
     def respond(request):
         body = json.loads(request.content)
-        assert body["model"] == "test-model"
+        assert body["model"] == "test-model" and "tools" not in body
         if provider == "openjev":
-            assert "relevant" in body["questions"]
-            return httpx.Response(200, json={"answers": {"relevant": {"noul": 0.9}}})
-        assert body["messages"][1]["role"] == "user"
+            assert body["questions"]["quality"]["type"] == "score"
+            return httpx.Response(200, json={"answers": {"quality": {"score": 3.6}}})
         return httpx.Response(
             200,
             json={
                 "choices": [
-                    {"message": {"content": '{"relevance":0.9,"labels":["AI"]}'}}
+                    {
+                        "message": {
+                            "content": '{"results":[{"id":"one","quality":90,"summary":["Useful news."]}]}'
+                        }
+                    }
                 ]
             },
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as h:
-        result = models.evaluate(h, data, "AI")
-        assert result.relevance == 0.9 and result.truncated
+        assert models.analyze(h, rows)["one"]["quality"] == 90
     with httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))
     ) as h:
         with pytest.raises(KeyError):
-            models.evaluate(h, data, "AI")
+            models.analyze(h, rows)
     with httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(503))
     ) as h:
         with pytest.raises(httpx.HTTPStatusError):
-            models.evaluate(h, data, "AI")
+            models.analyze(h, rows)
 
 
 def only_github():
@@ -201,7 +210,7 @@ def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
     monkeypatch.setattr(sources, "fetch", fake_pages)
     day = collection.today()
     collection.authorize("morning", "scheduled", day)
-    collection.authorize("evening", "scheduled", day)
+    assert not collection.authorize("evening", "scheduled", day)["accepted"]
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(lambda _: drain(), range(3)))
     db.initialize()
@@ -210,10 +219,10 @@ def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
     with db.connect() as c:
         assert (
             c.execute("SELECT sum(collected) n FROM collection_runs").fetchone()["n"]
-            == 100
+            == 20
         )
         buffer = c.execute("SELECT * FROM source_buffers").fetchone()
-        assert len(buffer["staged"]) == 60 and buffer["cursor"] == {"offset": 160}
+        assert len(buffer["staged"]) == 60 and buffer["cursor"] == {"offset": 80}
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(
             pool.map(lambda _: collection.authorize("manual", "manual", day), range(3))
@@ -221,7 +230,7 @@ def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
     drain()
     assert collection.results("manual")["sources"][0]["collected"] == 10
     with db.connect() as c:
-        assert c.execute("SELECT count(*) n FROM items").fetchone()["n"] == 110
+        assert c.execute("SELECT count(*) n FROM items").fetchone()["n"] == 30
         assert (
             len(c.execute("SELECT staged FROM source_buffers").fetchone()["staged"])
             == 50
@@ -243,6 +252,7 @@ def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
 
 
 def test_duplicates_bounded_and_expired_work(monkeypatch):
+    monkeypatch.setenv("SCHEDULED_SOURCE_BATCH", "100")
     only_github()
     monkeypatch.setattr(
         sources,
@@ -296,31 +306,16 @@ def test_schedule_timezone_restart_and_dst(monkeypatch):
         assert c.execute("SELECT count(*) n FROM collection_runs").fetchone()["n"] == 1
 
 
-def test_async_ai_visibility_updates_keep_day(monkeypatch):
-    from datetime import datetime, timezone
-
+def test_projects_bypass_ai_and_publish_immediately(monkeypatch):
     only_github()
     monkeypatch.setenv("AI_PROVIDER", "general")
     monkeypatch.setattr(sources, "fetch", fake_pages)
     collection.authorize("ai", "manual", collection.today())
     drain()
-    assert feed.page()["items"] == []
-    assert collection.results("ai")["sources"][0]["pending"] == 10
-    since = datetime.now(timezone.utc)
-    monkeypatch.setattr(
-        sources, "fetch", lambda *args: pytest.fail("AI fetched a source")
-    )
-    monkeypatch.setattr(
-        models, "evaluate", lambda *args: EvaluationResult(relevance=0.9)
-    )
-    evaluation.evaluate_once(None)
-    cards = feed.updates(since)["items"]
-    assert len(cards) == 1 and cards[0]["collection_day"] == str(collection.today())
-    monkeypatch.setattr(
-        models, "evaluate", lambda *args: EvaluationResult(relevance=0.1)
-    )
-    evaluation.evaluate_once(None)
-    assert collection.results("ai")["sources"][0]["filtered"] == 1
+    cards = feed.page()["items"]
+    assert len(cards) == 10 and not any(r["can_analyze"] for r in cards)
+    assert collection.results("ai")["sources"][0]["pending"] == 0
+    assert not evaluation.evaluate_once(None)
 
 
 def test_mixing_respects_days_single_source_and_updates():

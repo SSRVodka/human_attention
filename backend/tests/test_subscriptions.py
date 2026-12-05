@@ -1,4 +1,3 @@
-from human_attention.domain.contracts import EvaluationResult
 import ast
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,7 +97,7 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
 def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
     client = TestClient(app)
     a = subscribe(client, "A", "https://a.example/feed", topics="AI")
-    b = subscribe(client, "B", "https://b.example/feed", topics="Gardening")
+    subscribe(client, "B", "https://b.example/feed", topics="Gardening")
     rss_only()
     monkeypatch.setenv("AI_PROVIDER", "general")
     url = ["https://article.example/story?utm_source=feed"]
@@ -113,17 +112,15 @@ def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
     collection.authorize("shared", "manual", collection.today())
     drain(None)
     assert sum(r["collected"] for r in collection.results("shared")["sources"]) == 1
-    contexts = []
-
-    def evaluate(h, data, interests):
-        contexts.append(interests)
-        return EvaluationResult(relevance=0.9 if interests == "AI" else 0.1)
-
-    monkeypatch.setattr(ai, "evaluate", evaluate)
-    while evaluation.evaluate_once(None):
-        pass
-    assert set(contexts) == {"AI", "Gardening"}
     card = feed.page()["items"][0]
+    assert card["can_analyze"]
+    client.post("/items/" + card["id"] + "/analysis")
+    monkeypatch.setattr(
+        ai,
+        "analyze",
+        lambda h, rows: {r["item"]: {"quality": 10, "summary": []} for r in rows},
+    )
+    assert evaluation.evaluate_once(None)
     key = card["id"]
     client.patch("/items/" + key, json={"saved": True, "viewed": True})
     url[0] = "https://article.example/moved"
@@ -136,9 +133,7 @@ def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
             "ok"
         ]
     client.delete("/subscriptions/" + a)
-    assert (
-        feed.page()["items"] == []
-    )  # The remaining subscription's own AI context rejected it.
+    assert len(feed.page()["items"]) == 1  # Low quality remains visible by default.
     monkeypatch.setenv("AI_PROVIDER", "off")
     assert feed.page()["items"][0]["id"] == key
     db.initialize()
@@ -200,7 +195,7 @@ def test_publication_waits_for_staggered_sources_and_daily_limits(monkeypatch):
     for name in ("A", "B"):
         subscribe(client, name, f"https://{name.lower()}.example/feed")
     rss_only()
-    monkeypatch.setenv("DAILY_SOURCE_LIMIT_RSS", "3")
+    monkeypatch.setenv("SCHEDULED_SOURCE_BATCH_RSS", "3")
 
     def fetch(source, cursor, h):
         return FetchResult(
@@ -224,12 +219,12 @@ def test_publication_waits_for_staggered_sources_and_daily_limits(monkeypatch):
     stamp = datetime.now(timezone.utc)
     collection.authorize("morning", "scheduled", collection.today())
     assert collection.collect_once(None)
-    assert feed.updates(stamp)["items"] == [] and feed.page()["items"] == []
+    assert len(feed.updates(stamp)["items"]) == 3 and len(feed.page()["items"]) == 3
     drain(None)
     assert len(feed.updates(stamp)["items"]) == 6
     collection.authorize("evening", "scheduled", collection.today())
     drain(None)
-    assert all(r["collected"] == 0 for r in collection.results("evening")["sources"])
+    assert all(r["collected"] == 3 for r in collection.results("evening")["sources"])
 
 
 def test_database_dependencies_stay_in_persistence():

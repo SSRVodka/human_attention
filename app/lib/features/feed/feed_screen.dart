@@ -34,7 +34,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   final visibleSince = <String, DateTime>{};
   final viewed = <String>{};
   final dayKeys = <String, GlobalKey>{};
-  List<FeedItem> get items => controller.items;
+  List<FeedItem> get items => controller.visibleItems;
   List<FeedItem> get saved => controller.saved;
   ServerStatus? get status => settings.status;
   bool get busy => controller.busy;
@@ -272,7 +272,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            status?.ai == null || status?.ai == 'off'
+                            controller.phase != 'idle'
+                                ? controller.phase
+                                : status?.ai == null || status?.ai == 'off'
                                 ? 'AI off'
                                 : 'AI on',
                             style: const TextStyle(fontSize: 11),
@@ -299,9 +301,36 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               restoreAnchor(savedAnchor);
                             },
                           ),
+                        PopupMenuButton<int>(
+                          tooltip: 'Filter quality',
+                          icon: const Icon(Icons.filter_list),
+                          onSelected: (v) => controller.filter(
+                            v < 0 ? controller.minimumQuality : v,
+                            v < 0
+                                ? !controller.includeUnscored
+                                : controller.includeUnscored,
+                          ),
+                          itemBuilder: (_) => [
+                            for (final v in [0, 50, 70, 90])
+                              PopupMenuItem(
+                                value: v,
+                                child: Text(
+                                  v == 0 ? 'All scores' : 'Quality ≥ $v',
+                                ),
+                              ),
+                            PopupMenuItem(
+                              value: -1,
+                              child: Text(
+                                controller.includeUnscored
+                                    ? 'Hide unscored'
+                                    : 'Include unscored',
+                              ),
+                            ),
+                          ],
+                        ),
                         IconButton(
                           tooltip: 'Refresh',
-                          onPressed: refreshing
+                          onPressed: refreshing || controller.phase != 'idle'
                               ? null
                               : () {
                                   if (tab == 0) {
@@ -328,6 +357,12 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                     child: tab == 2
                         ? SettingsScreen(
                             controller: settings,
+                            onRefresh: (source) async {
+                              final result = await controller.refresh(
+                                source: source,
+                              );
+                              if (result != null) message(result);
+                            },
                             onConnectionChanged: () async {
                               await loadStatus();
                               await load(refresh: true);
@@ -714,5 +749,19 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     onOpen: () => open(row.url),
     onDownload: () => download(row),
     onFeedback: (field, value) => feedback(row, field, value),
+    onAnalyze: () async {
+      try {
+        await controller.analyze(row);
+      } catch (_) {
+        message('Could not request analysis.');
+      }
+    },
+    onRating: (score) async {
+      try {
+        await controller.rate(row, score);
+      } catch (_) {
+        message('Could not save rating.');
+      }
+    },
   );
 }

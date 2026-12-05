@@ -11,6 +11,9 @@ from . import collection
 def status():
     result = store.status(ai.identity())
     result["collection"] = collection.config()
+    from ..persistence.pipeline import activity
+
+    result["activity"] = activity()
     result["providers"] = [
         {
             **row,

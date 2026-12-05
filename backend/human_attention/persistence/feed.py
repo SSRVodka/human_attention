@@ -4,6 +4,9 @@ import json
 from psycopg.types.json import Jsonb
 
 from . import database as db
+from .pipeline import busy
+from ..domain.pipeline import local_day
+from .. import config
 from ..domain.ordering import mix
 from ..domain.contracts import ApplicationError
 
@@ -30,9 +33,12 @@ def decode(cursor):
         raise ApplicationError(400, "Invalid feed cursor")
 
 
-def page(cursor, model, threshold, exclusions):
+def page(cursor, model, exclusions):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
+        phase = busy(c)
+        activity = {"busy": phase != "idle", "phase": phase}
+        day = str(local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai")))
         c.execute("DELETE FROM sessions WHERE created<now()-interval '24 hours'")
         if cursor:
             session, position = decode(cursor)
@@ -50,7 +56,14 @@ def page(cursor, model, threshold, exclusions):
             (session, position),
         ).fetchone()
         if existing:
-            return existing["payload"]
+            payload = existing["payload"]
+            # Membership stays stable; mutable annotations are overlaid from current records.
+            ids = [r["id"] for r in payload["items"]]
+            current = {
+                r["id"]: r for r in annotations(c, ids=ids, exclusions=exclusions)
+            }
+            payload["items"] = [current.get(r["id"], r) for r in payload["items"]]
+            return {**payload, "activity": activity, "day": day}
         if (
             position
             and not c.execute(
@@ -60,25 +73,21 @@ def page(cursor, model, threshold, exclusions):
         ):
             raise ApplicationError(400, "Cursor is ahead of this session")
         rows = c.execute(
-            """WITH candidates AS (SELECT i.*,e.result,
-          row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY md5(i.id || %s)) rank
-          FROM items i JOIN sources s ON s.id=i.source
-          LEFT JOIN collection_runs cr ON cr.id=i.batch
-          LEFT JOIN collection_requests cq ON cq.request=cr.request
-          LEFT JOIN LATERAL (SELECT ev.result,max(ev.completed) OVER () completed FROM evaluations ev
-            JOIN sources es ON es.id=ev.source WHERE ev.item=i.id AND ev.hash=i.hash AND ev.profile=es.version
-            AND ev.model=%s AND (es.config->>'enabled')::boolean
-            ORDER BY (ev.result->>'relevance')::float DESC NULLS LAST LIMIT 1) e ON true
-          WHERE (s.config->>'enabled')::boolean AND NOT i.disliked
-          AND (cq.request IS NULL OR cq.released IS NOT NULL)
-          AND (i.source<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
-               AND COALESCE(i.data->>'image','') !~* %s))
-          AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id)
-          AND (%s='off' OR i.data->>'kind'='image' OR (e.result->>'relevance')::float >= %s)
-          ) SELECT * FROM candidates WHERE rank<=21
-          ORDER BY collection_day DESC NULLS LAST,source,rank
-          LIMIT (SELECT 21*count(*) FROM sources)""",
-            (str(session), model, *exclusions, session, model, threshold),
+            """WITH candidates AS (SELECT i.*,a.result,a.state analysis_state,rt.score rating,
+              q.kind trigger,pr.context->>'mode' mode,s.kind source_kind,
+              row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY
+                CASE WHEN s.kind IN ('arxiv','github') THEN i.published END DESC NULLS LAST, md5(i.id || %s)) rank
+              FROM items i JOIN sources s ON s.id=i.source
+              LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+              LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
+              LEFT JOIN collection_requests q ON q.request=r.request LEFT JOIN pipeline_runs pr ON pr.request=q.request
+              WHERE (s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)
+              AND (s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+                AND COALESCE(i.data->>'image','') !~* %s))
+              AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id))
+              SELECT * FROM candidates WHERE rank<=21 ORDER BY collection_day DESC NULLS LAST,source,rank
+              LIMIT (SELECT 21*count(*) FROM sources)""",
+            (str(session), *exclusions, session),
         ).fetchall()
         previous = None
         if position:
@@ -97,6 +106,8 @@ def page(cursor, model, threshold, exclusions):
         cards = [card(r) for r in picked]
         payload = {
             "items": cards,
+            "activity": activity,
+            "day": day,
             "cursor": encode(session, position + 1),
             "ai": model,
             "exhausted": len(rows) <= 20,
@@ -116,38 +127,68 @@ def page(cursor, model, threshold, exclusions):
 
 
 def card(row):
+    from ..domain.pipeline import local_day
+    from .. import config
+    from ..domain.pipeline import category
+
+    legacy = row["collection_day"] != local_day(
+        config.get("COLLECTION_TIMEZONE", "Asia/Shanghai")
+    )
     return {
         **row["data"],
         "saved": row["saved"],
-        "evaluation": row["result"],
+        "disliked": row["disliked"],
+        "evaluation": row.get("result"),
+        "analysis_state": row.get("analysis_state"),
+        "rating": row.get("rating"),
+        "category": row["data"].get("category")
+        or category(row.get("source_kind", row["source"])),
+        "legacy": legacy,
+        "can_analyze": config.get("AI_PROVIDER", "off") == "general"
+        and not legacy
+        and row.get("trigger") == "manual"
+        and row.get("mode") == "general"
+        and row.get("analysis_state") is None
+        and category(row.get("source_kind", row["source"])) in ("news", "literature"),
         "collection_day": str(row["collection_day"]) if row["collection_day"] else None,
         "batch": row["batch"],
         "viewed": row["seen"] is not None,
     }
 
 
-def updates(since, model, threshold, exclusions):
+def annotations(c, ids=None, since=None, saved=False, exclusions=([], "(?!)")):
+    rows = c.execute(
+        """SELECT i.*,a.result,a.state analysis_state,rt.score rating,q.kind trigger,
+          pr.context->>'mode' mode,s.kind source_kind FROM items i JOIN sources s ON s.id=i.source
+          LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+          LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
+          LEFT JOIN collection_requests q ON q.request=r.request LEFT JOIN pipeline_runs pr ON pr.request=q.request
+          WHERE (%s::text[] IS NULL OR i.id=ANY(%s)) AND (NOT %s OR i.saved)
+          AND (%s OR ((s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)))
+          AND (%s OR s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+            AND COALESCE(i.data->>'image','') !~* %s))
+          AND (%s::timestamptz IS NULL OR GREATEST(i.admitted,p.changed,a.changed,rt.changed)>=%s)
+          ORDER BY i.collection_day DESC NULLS LAST,i.batch DESC NULLS LAST,i.id""",
+        (ids, ids, saved, saved, saved, *exclusions, since, since),
+    ).fetchall()
+    return [card(r) for r in rows]
+
+
+def updates(since, model, exclusions):
+    from .pipeline import busy
+    from ..domain.pipeline import local_day
+    from .. import config
+
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
+        phase = busy(c)
         stamp = c.execute("SELECT clock_timestamp() t").fetchone()["t"]
-        rows = c.execute(
-            """SELECT i.*,e.result FROM items i JOIN sources s ON s.id=i.source
-          LEFT JOIN collection_runs cr ON cr.id=i.batch
-          LEFT JOIN collection_requests cq ON cq.request=cr.request
-          LEFT JOIN LATERAL (SELECT ev.result,max(ev.completed) OVER () completed FROM evaluations ev
-            JOIN sources es ON es.id=ev.source WHERE ev.item=i.id AND ev.hash=i.hash AND ev.profile=es.version
-            AND ev.model=%s AND (es.config->>'enabled')::boolean
-            ORDER BY (ev.result->>'relevance')::float DESC NULLS LAST LIMIT 1) e ON true
-          WHERE (s.config->>'enabled')::boolean AND NOT i.disliked
-          AND (cq.request IS NULL OR cq.released IS NOT NULL)
-          AND (i.source<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
-               AND COALESCE(i.data->>'image','') !~* %s))
-          AND (i.admitted>=%s OR e.completed>=%s OR cq.released>=%s)
-          AND (%s='off' OR i.data->>'kind'='image' OR (e.result->>'relevance')::float >= %s)
-          ORDER BY i.collection_day DESC NULLS LAST,i.batch DESC NULLS LAST,i.id""",
-            (model, *exclusions, since, since, since, model, threshold),
-        ).fetchall()
-        return {"items": [card(r) for r in rows], "watermark": stamp.isoformat()}
+        return {
+            "items": annotations(c, since=since, exclusions=exclusions),
+            "watermark": stamp.isoformat(),
+            "activity": {"busy": phase != "idle", "phase": phase},
+            "day": str(local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai"))),
+        }
 
 
 def feedback(item, saved, disliked, viewed):
@@ -163,17 +204,4 @@ def feedback(item, saved, disliked, viewed):
 
 def saved():
     with db.connect() as c:
-        return {
-            "items": [
-                {
-                    **r["data"],
-                    "saved": True,
-                    "collection_day": str(r["collection_day"])
-                    if r["collection_day"]
-                    else None,
-                }
-                for r in c.execute(
-                    "SELECT data,collection_day FROM items WHERE saved ORDER BY fetched DESC LIMIT 500"
-                )
-            ]
-        }
+        return {"items": annotations(c, saved=True)}

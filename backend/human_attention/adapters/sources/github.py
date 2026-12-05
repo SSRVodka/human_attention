@@ -8,7 +8,9 @@ def fetch(source, operation, config, cursor, device, h):
     topics = [s.strip() for s in config["topics"].split(",") if s.strip()]
     index, page = cursor.get("topic", 0), cursor.get("page", 1)
     topic = topics[index % len(topics)]
-    query = f"topic:{topic} stars:>100 archived:false"
+    query = (
+        topic if config.get("query_mode") == "keywords" else f"topic:{topic}"
+    ) + " stars:>100 archived:false"
     if cursor.get("before"):
         query += " created:<" + cursor["before"]
     headers = (

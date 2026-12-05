@@ -12,7 +12,10 @@ def mix(rows, seed, previous=None):
     for day in sorted(days, key=lambda d: str(d or ""), reverse=True):
         groups = days[day]
         for group in groups.values():
-            rng.shuffle(group)
+            if group and group[0].get("source_kind") in ("arxiv", "github"):
+                group.sort(key=lambda r: str(r.get("published") or ""))
+            else:
+                rng.shuffle(group)
         last = (
             previous["source"]
             if previous and str(previous["collection_day"] or "") == str(day or "")

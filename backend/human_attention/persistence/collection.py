@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from . import database as db, identity
+from . import database as db, identity, pipeline
 from ..domain.contracts import CollectionRun, Source
 
 
@@ -16,30 +16,45 @@ def enabled_sources():
         ).fetchall()
 
 
-def authorize(request, kind, day, budgets):
+def authorize(request, kind, day, budgets, context):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
+        if c.execute(
+            "SELECT 1 FROM collection_requests WHERE request=%s", (request,)
+        ).fetchone():
+            return {"accepted": True, "request_id": request}
+        phase = pipeline.busy(c)
+        if phase != "idle":
+            return {
+                "accepted": False,
+                "busy": True,
+                "phase": phase,
+                "request_id": request,
+            }
         if not c.execute(
             "INSERT INTO collection_requests(request,kind,day) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING request",
             (request, kind, day),
         ).fetchone():
             return
+        c.execute(
+            "INSERT INTO pipeline_runs(request,context,deadline) VALUES(%s,%s,now()+%s*interval '1 second')",
+            (
+                request,
+                Jsonb(context),
+                max(60, int(runtime.get("PIPELINE_TIMEOUT_SECONDS", "1800"))),
+            ),
+        )
         for source, budget in budgets.items():
             c.execute(
                 "INSERT INTO collection_runs(request,source,day,kind,budget) VALUES(%s,%s,%s,%s,%s)",
                 (request, source, day, kind, budget),
             )
 
+    return {"accepted": True, "request_id": request}
+
 
 def allowance(c, run):
-    left = run["budget"] - run["collected"]
-    if run["kind"] == "scheduled":
-        used = c.execute(
-            "SELECT coalesce(sum(collected),0) n FROM collection_runs WHERE source=%s AND day=%s AND kind='scheduled'",
-            (run["source"], run["day"]),
-        ).fetchone()["n"]
-        left = min(left, run["budget"] - used)
-    return max(0, left)
+    return max(0, run["budget"] - run["collected"])
 
 
 def request_limit(kind):
@@ -53,6 +68,7 @@ def request_limit(kind):
 def claim(day):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
+        pipeline.advance(c)
         c.execute(
             "UPDATE collection_runs SET state='expired',lease=NULL WHERE state='pending' AND day<>%s",
             (day,),
@@ -161,7 +177,16 @@ def finish(claim, result, failure, day):
         left, added = allowance(c, run), 0
         while staged and added < left:
             row = staged.pop(0)
-            added += identity.admit(c, row, run, day)
+            from ..domain.pipeline import fresh
+
+            if fresh(
+                row,
+                claim.source.kind,
+                int(runtime.get("NEWS_MAX_AGE_DAYS", "7")),
+                runtime.get("NEWS_ALLOW_UNDATED", "true").lower() == "true",
+            ):
+                added += identity.admit(c, row, run, day)
+        pipeline.prepare(c, run)
         identity.reassign(c)
         c.execute(
             "UPDATE source_buffers SET staged=%s,cursor=%s,exhausted=%s WHERE source=%s",
@@ -186,28 +211,30 @@ def finish(claim, result, failure, day):
 def publish():
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
-        c.execute("""UPDATE collection_requests q SET released=clock_timestamp() WHERE released IS NULL
-          AND NOT EXISTS(SELECT 1 FROM collection_runs r WHERE r.request=q.request AND r.state='pending')""")
+        pipeline.advance(c)
 
 
-def results(request, model, threshold):
+def results(request):
     with db.connect() as c:
+        c.execute("SELECT pg_advisory_xact_lock(730510)")
+        phase = pipeline.busy(c)
         rows = c.execute(
             "SELECT * FROM collection_runs WHERE request=%s ORDER BY source", (request,)
         ).fetchall()
         for row in rows:
-            counts = c.execute(
-                """SELECT
-              count(*) FILTER(WHERE %s<>'off' AND i.data->>'kind'<>'image' AND e.result IS NULL) pending,
-              count(*) FILTER(WHERE %s<>'off' AND i.data->>'kind'<>'image' AND (e.result->>'relevance')::float<%s) filtered
-              FROM items i JOIN sources s ON s.id=i.source LEFT JOIN evaluations e
-              ON e.item=i.id AND e.hash=i.hash AND e.source=i.source AND e.profile=s.version AND e.model=%s
-              WHERE i.batch=%s""",
-                (model, model, threshold, model, row["id"]),
-            ).fetchone()
-            row.update(counts)
+            row.update(
+                pending=c.execute(
+                    "SELECT count(*) n FROM analysis_jobs a JOIN items i ON i.id=a.item WHERE i.batch=%s AND a.state='pending'",
+                    (row["id"],),
+                ).fetchone()["n"],
+                filtered=0,
+            )
+        state = c.execute(
+            "SELECT done FROM pipeline_runs WHERE request=%s", (request,)
+        ).fetchone()
         return {
             "request_id": request,
             "sources": rows,
-            "done": all(r["state"] != "pending" for r in rows),
+            "done": state["done"] if state else True,
+            "phase": phase,
         }

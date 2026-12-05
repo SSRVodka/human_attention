@@ -30,6 +30,29 @@ class Repository {
   Future<RefreshResult> refresh(String id) async => RefreshResult.fromJson(
     await api.request('/refresh', method: 'POST', body: {'request_id': id}),
   );
+  Future<RefreshResult> refreshSource(String request, String source) async =>
+      RefreshResult.fromJson(
+        await api.request(
+          '/refresh',
+          method: 'POST',
+          body: {'request_id': request, 'source': source},
+        ),
+      );
+  Future<void> analyze(String id) async {
+    await api.request(
+      '/items/${Uri.encodeComponent(id)}/analysis',
+      method: 'POST',
+    );
+  }
+
+  Future<void> rate(String id, int score) async {
+    await api.request(
+      '/items/${Uri.encodeComponent(id)}',
+      method: 'PATCH',
+      body: {'rating': score},
+    );
+  }
+
   Future<RefreshResult> refreshStatus(String id) async =>
       RefreshResult.fromJson(await api.request('/refresh/$id'));
   Future<Map<String, dynamic>> options(String id) =>

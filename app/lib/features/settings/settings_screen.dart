@@ -11,9 +11,11 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onConnectionChanged,
+    this.onRefresh,
   });
   final SettingsController controller;
   final Future<void> Function() onConnectionChanged;
+  final Future<void> Function(String)? onRefresh;
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -190,6 +192,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               Wrap(
                 children: [
+                  if (widget.onRefresh != null)
+                    TextButton.icon(
+                      onPressed: config['enabled'] == true
+                          ? () => widget.onRefresh!(source.id)
+                          : null,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Refresh source'),
+                    ),
                   TextButton(
                     onPressed: () => editSource(source),
                     child: Text(
