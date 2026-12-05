@@ -5,7 +5,7 @@ import 'package:human_attention/feed_order.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/appearance.dart';
-import 'package:human_attention/waterfall.dart';
+import 'package:human_attention/lazy_waterfall.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -104,22 +104,33 @@ void main() {
     tester,
   ) async {
     final heights = [100.0, 200.0, 80.0, 120.0];
-    Widget layout(double width) => Directionality(
-      textDirection: TextDirection.ltr,
-      child: Align(
+    final controller = ScrollController();
+    final viewport = GlobalKey();
+    addTearDown(controller.dispose);
+    Widget layout(double width) => MaterialApp(
+      home: Align(
         alignment: Alignment.topLeft,
         child: SizedBox(
+          key: viewport,
           width: width,
-          child: Waterfall(
-            children: [
-              for (var i = 0; i < heights.length; i++)
-                SizedBox(key: ValueKey(i), height: heights[i]),
-            ],
+          height: 600,
+          child: SingleChildScrollView(
+            controller: controller,
+            child: LazyWaterfall(
+              ids: List.generate(heights.length, (i) => '$i'),
+              controller: controller,
+              viewport: viewport,
+              active: true,
+              estimate: (i, w) => heights[i],
+              onGeometryChanged: () {},
+              builder: (i) => SizedBox(key: ValueKey(i), height: heights[i]),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpWidget(layout(740));
+    await tester.pumpAndSettle();
     final boxes = [
       for (var i = 0; i < 4; i++) tester.getRect(find.byKey(ValueKey(i))),
     ];
@@ -133,6 +144,7 @@ void main() {
       }
     }
     await tester.pumpWidget(layout(340));
+    await tester.pumpAndSettle();
     expect(tester.getRect(find.byKey(const ValueKey(1))).top, 116);
     expect(tester.getSize(find.byKey(const ValueKey(0))).width, 340);
     expect(tester.takeException(), isNull);

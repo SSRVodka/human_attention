@@ -10,7 +10,8 @@ import 'appearance.dart';
 import 'source_preferences.dart';
 import 'timeline_rail.dart';
 import 'feed_order.dart';
-import 'waterfall.dart';
+import 'lazy_waterfall.dart';
+import 'media.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -86,6 +87,8 @@ class FeedScreen extends StatefulWidget {
 class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   late final api = widget.api ?? Api();
   final scroll = ScrollController();
+  final savedScroll = ScrollController();
+  final downloads = <String, double?>{};
   final viewport = GlobalKey();
   final keys = <String, GlobalKey>{};
   final visibleSince = <String, DateTime>{};
@@ -103,6 +106,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   int newItems = 0;
   String selectedDay = 'Earlier collection';
   final dayKeys = <String, GlobalKey>{};
+  final waterfallKeys = <String, GlobalKey<LazyWaterfallState>>{};
   (String, double)? anchor;
   double lastWidth = 0;
 
@@ -133,7 +137,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    active = state == AppLifecycleState.resumed;
+    setState(() => active = state == AppLifecycleState.resumed);
     if (!active) visibleSince.clear();
   }
 
@@ -143,6 +147,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     updatesTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     scroll.dispose();
+    savedScroll.dispose();
     api.client.close();
     super.dispose();
   }
@@ -424,10 +429,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  Expanded(
-                    key: viewport,
-                    child: tab == 2 ? settingsView() : collectionView(),
-                  ),
+                  Expanded(child: tab == 2 ? settingsView() : collectionView()),
                 ],
               ),
             ),
@@ -483,8 +485,15 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       final box =
           keys[savedAnchor.$1]?.currentContext?.findRenderObject()
               as RenderBox?;
-      if (box == null || !box.attached) return;
-      final delta = box.localToGlobal(Offset.zero).dy - savedAnchor.$2;
+      final top = box != null && box.attached && box.hasSize
+          ? box.localToGlobal(Offset.zero).dy
+          : waterfallKeys.entries
+                .where((e) => e.key.startsWith('0-'))
+                .map((e) => e.value.currentState?.globalTop(savedAnchor.$1))
+                .whereType<double>()
+                .firstOrNull;
+      if (top == null) return;
+      final delta = top - savedAnchor.$2;
       scroll.jumpTo(
         (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
       );
@@ -632,9 +641,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                     child: RefreshIndicator(
                       onRefresh: tab == 0 ? fetchMore : () => switchTab(1),
                       child: SizedBox.expand(
+                        key: viewport,
                         child: SingleChildScrollView(
                           physics: const AlwaysScrollableScrollPhysics(),
-                          controller: tab == 0 ? scroll : null,
+                          controller: tab == 0 ? scroll : savedScroll,
                           padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -672,10 +682,22 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                     ),
                                   ),
                                 ),
-                                Waterfall(
-                                  children: groups[day]!
-                                      .map(contentCard)
+                                LazyWaterfall(
+                                  key: waterfallKeys.putIfAbsent(
+                                    '$tab-$day',
+                                    () => GlobalKey<LazyWaterfallState>(),
+                                  ),
+                                  ids: groups[day]!
+                                      .map((r) => r['id'] as String)
                                       .toList(),
+                                  controller: tab == 0 ? scroll : savedScroll,
+                                  viewport: viewport,
+                                  active: active,
+                                  estimate: (i, width) =>
+                                      estimateCard(groups[day]![i], width),
+                                  builder: (i) => contentCard(groups[day]![i]),
+                                  onGeometryChanged: () =>
+                                      restoreAnchor(anchor),
                                 ),
                               ],
                               const SizedBox(height: 24),
@@ -735,6 +757,82 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     child: Text(text, style: const TextStyle(fontSize: 12)),
   );
 
+  void preserveGeometry() {
+    if (tab != 0 || !mounted) return;
+    final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    rememberAnchor(box.localToGlobal(Offset.zero).dy);
+    restoreAnchor(anchor);
+    setState(() {});
+  }
+
+  double estimateCard(Map<String, dynamic> row, double width) {
+    final image = row['kind'] == 'image';
+    double textHeight(String text, TextStyle style, int lines) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: lines,
+      )..layout(maxWidth: math.max(1, width - 44));
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    return (image
+            ? width *
+                  ((row['height'] as num?) ?? 9) /
+                  ((row['width'] as num?) ?? 16)
+            : 0) +
+        126 +
+        textHeight(
+          row['title'],
+          TextStyle(
+            fontSize: image ? 19 : 22,
+            height: 1.25,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -.5,
+          ),
+          3,
+        ) +
+        ((row['text'] ?? '').isEmpty
+            ? 0
+            : 12 +
+                  textHeight(
+                    row['text'],
+                    const TextStyle(fontSize: 14, height: 1.6),
+                    4,
+                  )) +
+        (row['evaluation'] == null ? 0 : 24);
+  }
+
+  Future<void> download(Map<String, dynamic> row) async {
+    final id = row['id'] as String;
+    if (downloads.containsKey(id)) return;
+    setState(() => downloads[id] = null);
+    try {
+      final saved = await downloadOriginal(
+        '${api.base}/items/${Uri.encodeComponent(id)}/original',
+        (progress) {
+          if (mounted) setState(() => downloads[id] = progress);
+        },
+      );
+      if (mounted) {
+        message(saved ? 'Original image saved.' : 'Download cancelled.');
+      }
+    } catch (_) {
+      if (mounted) {
+        message('Could not download the original. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => downloads.remove(id));
+    }
+  }
+
   Widget contentCard(Map<String, dynamic> row) {
     final colors = Theme.of(context).colorScheme;
     final image = row['kind'] == 'image';
@@ -764,39 +862,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               aspectRatio:
                   ((row['width'] as num?)?.toDouble() ?? 16) /
                   ((row['height'] as num?)?.toDouble() ?? 9),
-              child: GestureDetector(
-                onTap: () => open(row['original']),
-                child: Image.network(
-                  row['image'],
-                  fit: BoxFit.cover,
-                  cacheWidth: 1000,
-                  loadingBuilder: (context, child, progress) => progress == null
-                      ? child
-                      : Container(
-                          color: colors.surfaceContainerHighest,
-                          child: const Center(
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        ),
-                  errorBuilder: (_, error, stack) => Container(
-                    color: colors.surfaceContainerHighest,
-                    child: const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.broken_image_outlined, size: 36),
-                          SizedBox(height: 10),
-                          Text('Preview unavailable'),
-                          SizedBox(height: 4),
-                          Text(
-                            'You can still open the source.',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+              child: LazyPreview(
+                url:
+                    '${api.base}/items/${Uri.encodeComponent(row['id'])}/thumbnail',
+                controller: tab == 0 ? scroll : savedScroll,
+                viewport: viewport,
               ),
             ),
           Padding(
@@ -907,6 +977,21 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   label: const Text('Open source'),
                 ),
                 const Spacer(),
+                if (image && row['original'] != null)
+                  downloads.containsKey(row['id'])
+                      ? SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            value: downloads[row['id']],
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Download original',
+                          onPressed: () => download(row),
+                          icon: const Icon(Icons.download_outlined, size: 20),
+                        ),
                 IconButton(
                   tooltip: 'Less like this',
                   onPressed: () =>

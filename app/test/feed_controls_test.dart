@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/main.dart';
+import 'package:human_attention/media.dart';
 import 'package:human_attention/appearance.dart';
 import 'package:human_attention/source_preferences.dart';
 import 'package:human_attention/timeline_rail.dart';
@@ -81,6 +82,105 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+    'long feed mounts only visible cards and restores on scroll back',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: FeedScreen(api: StoredFeed(500))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 0'), findsOneWidget);
+      expect(find.text('Repository 100'), findsNothing);
+      expect(find.byType(Card).evaluate().length, lessThan(12));
+      final view = tester.widget<SingleChildScrollView>(
+        find.byType(SingleChildScrollView),
+      );
+      view.controller!.jumpTo(18000);
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 0'), findsNothing);
+      expect(find.byType(Card).evaluate().length, inInclusiveRange(1, 12));
+      view.controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('thumbnail loading starts only at its viewport intersection', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    final viewport = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          key: viewport,
+          height: 600,
+          child: SingleChildScrollView(
+            controller: scroll,
+            child: Column(
+              children: [
+                const SizedBox(height: 1200),
+                SizedBox(
+                  height: 300,
+                  child: LazyPreview(
+                    url: 'https://example.invalid/thumbnail',
+                    controller: scroll,
+                    viewport: viewport,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    scroll.jumpTo(1000);
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    scroll.dispose();
+  });
+
+  testWidgets('resizing preserves a virtualized reading anchor', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(home: FeedScreen(api: StoredFeed(500))),
+    );
+    await tester.pumpAndSettle();
+    final view = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView),
+    );
+    view.controller!.jumpTo(6000);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    final cards = find.byType(Card).evaluate().toList()
+      ..sort(
+        (a, b) => tester
+            .getTopLeft(find.byWidget(a.widget))
+            .dy
+            .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
+      );
+    final key = cards.first.widget.key!;
+    final before = tester.getTopLeft(find.byKey(key)).dy;
+    tester.view.physicalSize = const Size(1000, 1000);
+    await tester.pumpAndSettle();
+    expect(find.byKey(key), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(key)).dy, closeTo(before, 2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'image choices require no provider selection or memorized category IDs',

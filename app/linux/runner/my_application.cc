@@ -11,6 +11,45 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// Save the downloaded original through the desktop file chooser.
+static void save_response(GtkNativeDialog* dialog, gint response, gpointer user_data) {
+  FlMethodCall* call = FL_METHOD_CALL(user_data);
+  if (response == GTK_RESPONSE_ACCEPT) {
+    g_autofree gchar* destination = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+    FlValue* args = fl_method_call_get_args(call);
+    const gchar* source = fl_value_get_string(fl_value_lookup_string(args, "path"));
+    g_autoptr(GFile) from = g_file_new_for_path(source);
+    g_autoptr(GFile) to = g_file_new_for_path(destination);
+    g_autoptr(GError) error = nullptr;
+    if (g_file_copy(from, to, G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &error)) {
+      g_autoptr(FlValue) value = fl_value_new_bool(TRUE);
+      fl_method_call_respond_success(call, value, nullptr);
+    } else {
+      fl_method_call_respond_error(call, "save", "Could not save image", nullptr, nullptr);
+    }
+  } else {
+    g_autoptr(FlValue) value = fl_value_new_bool(FALSE);
+    fl_method_call_respond_success(call, value, nullptr);
+  }
+  gtk_native_dialog_destroy(dialog);
+  g_object_unref(dialog);
+  g_object_unref(call);
+}
+
+static void download_method(FlMethodChannel*, FlMethodCall* call, gpointer window) {
+  if (strcmp(fl_method_call_get_name(call), "save") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  FlValue* args = fl_method_call_get_args(call);
+  GtkFileChooserNative* chooser = gtk_file_chooser_native_new("Save original image", GTK_WINDOW(window),
+      GTK_FILE_CHOOSER_ACTION_SAVE, "Save", "Cancel");
+  gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(chooser), fl_value_get_string(fl_value_lookup_string(args, "name")));
+  gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(chooser), TRUE);
+  g_signal_connect(chooser, "response", G_CALLBACK(save_response), g_object_ref(call));
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -55,6 +94,10 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_autoptr(FlMethodChannel) channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "human_attention/downloads", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(channel, download_method, window, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
