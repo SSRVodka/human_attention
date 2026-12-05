@@ -1,0 +1,288 @@
+from human_attention.domain.contracts import EvaluationResult
+import ast
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Event
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
+from fastapi.testclient import TestClient
+
+from human_attention.api import app
+from human_attention.application import collection, evaluation, feed
+from human_attention.adapters import sources, ai
+from human_attention.domain.contracts import ContentItem, FetchResult, Source
+from human_attention.persistence import database as db, collection as runs
+
+
+def subscribe(client, name, url, **settings):
+    response = client.post(
+        "/subscriptions", json={"name": name, "url": url, **settings}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def rss_only():
+    with db.connect() as c:
+        c.execute(
+            "UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE kind<>'rss'"
+        )
+
+
+def drain(h):
+    for _ in range(30):
+        if not collection.collect_once(h):
+            return
+    raise AssertionError("Collection did not finish")
+
+
+def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypatch):
+    client = TestClient(app)
+    assert not any(s["kind"] == "rss" for s in client.get("/status").json()["sources"])
+    source = subscribe(client, "Example", "https://example.org/feed", enabled=False)
+    rss_only()
+    collection.authorize("disabled", "manual", collection.today())
+    assert not collection.collect_once(None)
+    config = {"name": "Example", "url": "https://example.org/feed", "enabled": True}
+    assert client.put("/subscriptions/" + source, json=config).status_code == 200
+    assert client.post("/subscriptions", json=config).status_code == 409
+    assert not collection.collect_once(None)  # Settings never fetch.
+    monkeypatch.setenv("MANUAL_SOURCE_BATCH_RSS", "2")
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if request.headers.get("if-none-match") == "version-one":
+            return httpx.Response(304)
+        entries = "".join(
+            f"<item><guid>{n}</guid><title>Entry {n}</title><link>https://example.org/{n}?utm_source=rss</link><description>&lt;b&gt;Useful&lt;/b&gt;</description></item>"
+            for n in range(3)
+        )
+        return httpx.Response(
+            200,
+            text=f'<rss version="2.0"><channel><title>Example</title>{entries}</channel></rss>',
+            headers={"ETag": "version-one"},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        for name, expected in [("first", 2), ("overflow", 1), ("unchanged", 0)]:
+            collection.authorize(name, "manual", collection.today())
+            drain(h)
+            assert collection.results(name)["sources"][0]["collected"] == expected
+    assert len(calls) == 2
+    cards = feed.page()["items"]
+    assert len(cards) == 3 and all(
+        r["text"] == "Useful" and "?" not in r["url"] for r in cards
+    )
+    # Atom namespace, missing publication time, and relative links.
+    atom = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title><entry><id>tag:example,1</id><title>One</title><link href="/one"/><content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>'
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=atom))
+    ) as h:
+        result = sources.fetch(Source(id=source, kind="rss", config=config), None, h)
+    assert (
+        result.items[0].url == "https://example.org/one"
+        and result.items[0].published is None
+    )
+    saved = cards[0]["id"]
+    client.patch("/items/" + saved, json={"saved": True})
+    assert client.delete("/subscriptions/" + source).status_code == 200
+    assert (
+        feed.page()["items"] == []
+        and client.get("/saved").json()["items"][0]["id"] == saved
+    )
+
+
+def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
+    client = TestClient(app)
+    a = subscribe(client, "A", "https://a.example/feed", topics="AI")
+    b = subscribe(client, "B", "https://b.example/feed", topics="Gardening")
+    rss_only()
+    monkeypatch.setenv("AI_PROVIDER", "general")
+    url = ["https://article.example/story?utm_source=feed"]
+
+    def fetch(source, cursor, h):
+        item = sources.item(
+            source.id, "stable-guid", "article", "Article", url[0], "Content"
+        )
+        return FetchResult([ContentItem.model_validate(item)], None, True)
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    collection.authorize("shared", "manual", collection.today())
+    drain(None)
+    assert sum(r["collected"] for r in collection.results("shared")["sources"]) == 1
+    contexts = []
+
+    def evaluate(h, data, interests):
+        contexts.append(interests)
+        return EvaluationResult(relevance=0.9 if interests == "AI" else 0.1)
+
+    monkeypatch.setattr(ai, "evaluate", evaluate)
+    while evaluation.evaluate_once(None):
+        pass
+    assert set(contexts) == {"AI", "Gardening"}
+    card = feed.page()["items"][0]
+    key = card["id"]
+    client.patch("/items/" + key, json={"saved": True, "viewed": True})
+    url[0] = "https://article.example/moved"
+    collection.authorize("changed-link", "manual", collection.today())
+    drain(None)
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) n FROM items").fetchone()["n"] == 1
+        assert c.execute("SELECT count(*) n FROM item_origins").fetchone()["n"] == 2
+        assert c.execute("SELECT saved AND seen IS NOT NULL ok FROM items").fetchone()[
+            "ok"
+        ]
+    client.delete("/subscriptions/" + a)
+    assert (
+        feed.page()["items"] == []
+    )  # The remaining subscription's own AI context rejected it.
+    monkeypatch.setenv("AI_PROVIDER", "off")
+    assert feed.page()["items"][0]["id"] == key
+    db.initialize()
+    assert client.get("/saved").json()["items"][0]["id"] == key
+
+
+def test_slow_fetch_does_not_lock_reads_and_stale_claim_cannot_admit(monkeypatch):
+    client = TestClient(app)
+    source = subscribe(client, "Slow", "https://example.org/feed")
+    rss_only()
+    started, release = Event(), Event()
+
+    def slow(src, cursor, h):
+        started.set()
+        assert release.wait(5)
+        return FetchResult(
+            [
+                ContentItem.model_validate(
+                    sources.item(
+                        src.id, "one", "article", "One", "https://example.org/one"
+                    )
+                )
+            ],
+            None,
+            True,
+        )
+
+    monkeypatch.setattr(sources, "fetch", slow)
+    collection.authorize("slow", "manual", collection.today())
+    with ThreadPoolExecutor(2) as pool:
+        work = pool.submit(collection.collect_once, None)
+        assert started.wait(2)
+        assert pool.submit(feed.page).result(timeout=2)["items"] == []
+        with db.connect() as c:
+            c.execute(
+                "UPDATE collection_runs SET lease_until=now()-interval '1 second'"
+            )
+        replacement = runs.claim(collection.today())
+        assert replacement is not None
+        release.set()
+        assert work.result(timeout=2)
+        assert feed.page()["items"] == []
+    result = FetchResult(
+        [
+            ContentItem.model_validate(
+                sources.item(source, "one", "article", "One", "https://example.org/one")
+            )
+        ],
+        None,
+        True,
+    )
+    runs.finish(replacement, result, None, collection.today())
+    runs.publish()
+    assert len(feed.page()["items"]) == 1
+
+
+def test_publication_waits_for_staggered_sources_and_daily_limits(monkeypatch):
+    client = TestClient(app)
+    for name in ("A", "B"):
+        subscribe(client, name, f"https://{name.lower()}.example/feed")
+    rss_only()
+    monkeypatch.setenv("DAILY_SOURCE_LIMIT_RSS", "3")
+
+    def fetch(source, cursor, h):
+        return FetchResult(
+            [
+                ContentItem.model_validate(
+                    sources.item(
+                        source.id,
+                        n,
+                        "article",
+                        str(n),
+                        f"https://{source.id}.example/{n}",
+                    )
+                )
+                for n in range(10)
+            ],
+            None,
+            True,
+        )
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    stamp = datetime.now(timezone.utc)
+    collection.authorize("morning", "scheduled", collection.today())
+    assert collection.collect_once(None)
+    assert feed.updates(stamp)["items"] == [] and feed.page()["items"] == []
+    drain(None)
+    assert len(feed.updates(stamp)["items"]) == 6
+    collection.authorize("evening", "scheduled", collection.today())
+    drain(None)
+    assert all(r["collected"] == 0 for r in collection.results("evening")["sources"])
+
+
+def test_database_dependencies_stay_in_persistence():
+    root = Path(__file__).parents[1] / "human_attention"
+    for path in root.rglob("*.py"):
+        if "persistence" in path.parts:
+            continue
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            assert not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("execute", "executemany")
+            ), path
+            if isinstance(node, ast.Import):
+                assert all(
+                    not alias.name.startswith("psycopg") for alias in node.names
+                ), path
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("psycopg"), path
+
+
+def test_terminal_source_failure_releases_successful_batch(monkeypatch):
+    client = TestClient(app)
+    subscribe(client, "Working", "https://working.example/feed")
+    subscribe(client, "Failed", "https://failed.example/feed")
+    rss_only()
+
+    def fetch(source, cursor, h):
+        if source.config.name == "Failed":
+            raise RuntimeError("upstream unavailable")
+        return FetchResult(
+            [
+                ContentItem.model_validate(
+                    sources.item(
+                        source.id,
+                        "one",
+                        "article",
+                        "One",
+                        "https://working.example/one",
+                    )
+                )
+            ],
+            None,
+            True,
+        )
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    collection.authorize("partial", "manual", collection.today())
+    for _ in range(10):
+        collection.collect_once(None)
+        with db.connect() as c:
+            c.execute("UPDATE collection_runs SET due=now()")
+    results = collection.results("partial")
+    assert results["done"]
+    assert sorted(r["state"] for r in results["sources"]) == ["exhausted", "failed"]
+    assert len(feed.page()["items"]) == 1
