@@ -5,7 +5,7 @@ import 'package:human_attention/feed_order.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/appearance.dart';
-import 'package:human_attention/lazy_waterfall.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -114,17 +114,18 @@ void main() {
           key: viewport,
           width: width,
           height: 600,
-          child: SingleChildScrollView(
+          child: CustomScrollView(
             controller: controller,
-            child: LazyWaterfall(
-              ids: List.generate(heights.length, (i) => '$i'),
-              controller: controller,
-              viewport: viewport,
-              active: true,
-              estimate: (i, w) => heights[i],
-              onGeometryChanged: () {},
-              builder: (i) => SizedBox(key: ValueKey(i), height: heights[i]),
-            ),
+            slivers: [
+              SliverMasonryGrid.count(
+                crossAxisCount: width >= 720 ? 2 : 1,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 16,
+                childCount: heights.length,
+                itemBuilder: (context, i) =>
+                    SizedBox(key: ValueKey(i), height: heights[i]),
+              ),
+            ],
           ),
         ),
       ),

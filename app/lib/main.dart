@@ -10,7 +10,9 @@ import 'appearance.dart';
 import 'source_preferences.dart';
 import 'timeline_rail.dart';
 import 'feed_order.dart';
-import 'lazy_waterfall.dart';
+
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+
 import 'media.dart';
 
 Future<void> main() async {
@@ -106,9 +108,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   int newItems = 0;
   String selectedDay = 'Earlier collection';
   final dayKeys = <String, GlobalKey>{};
-  final waterfallKeys = <String, GlobalKey<LazyWaterfallState>>{};
+
   (String, double)? anchor;
   double lastWidth = 0;
+  int columns = 1;
+  Map<String, int> layoutIndexes = {};
 
   @override
   void initState() {
@@ -137,7 +141,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    setState(() => active = state == AppLifecycleState.resumed);
+    active = state == AppLifecycleState.resumed;
     if (!active) visibleSince.clear();
   }
 
@@ -478,7 +482,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     }
   }
 
-  void restoreAnchor((String, double)? savedAnchor) {
+  void restoreAnchor((String, double)? savedAnchor, [int attempt = 0]) {
     if (savedAnchor == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroll.hasClients) return;
@@ -487,16 +491,44 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               as RenderBox?;
       final top = box != null && box.attached && box.hasSize
           ? box.localToGlobal(Offset.zero).dy
-          : waterfallKeys.entries
-                .where((e) => e.key.startsWith('0-'))
-                .map((e) => e.value.currentState?.globalTop(savedAnchor.$1))
-                .whereType<double>()
-                .firstOrNull;
-      if (top == null) return;
-      final delta = top - savedAnchor.$2;
+          : null;
+      double delta;
+      if (top == null) {
+        // Structural changes can move the anchor outside the sliver cache.
+        // Seek using nearby mounted cards, then correct to its measured offset.
+        final target = layoutIndexes[savedAnchor.$1];
+        if (target == null || attempt >= 12) return;
+        final nearby =
+            keys.entries
+                .where(
+                  (e) =>
+                      layoutIndexes.containsKey(e.key) &&
+                      e.value.currentContext != null,
+                )
+                .toList()
+              ..sort(
+                (a, b) => (layoutIndexes[a.key]! - target).abs().compareTo(
+                  (layoutIndexes[b.key]! - target).abs(),
+                ),
+              );
+        if (nearby.isEmpty) return;
+        final entry = nearby.first;
+        final candidate =
+            entry.value.currentContext!.findRenderObject() as RenderBox;
+        if (!candidate.hasSize) return;
+        delta =
+            candidate.localToGlobal(Offset.zero).dy -
+            savedAnchor.$2 +
+            (target - layoutIndexes[entry.key]!) *
+                (candidate.size.height + 16) /
+                columns;
+      } else {
+        delta = top - savedAnchor.$2;
+      }
       scroll.jumpTo(
         (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
       );
+      if (top == null) restoreAnchor(savedAnchor, attempt + 1);
     });
   }
 
@@ -512,6 +544,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         (data['items'] as List).cast<Map<String, dynamic>>(),
         items,
       );
+      if (added.isEmpty) {
+        watermark = data['watermark'];
+        return;
+      }
       final oldAnchor = scroll.hasClients && scroll.offset > 20 ? anchor : null;
       setState(() {
         watermark = data['watermark'];
@@ -594,6 +630,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
             ? -1
             : b.compareTo(a),
       );
+    final ordered = [for (final day in days) ...groups[day]!];
+    layoutIndexes = {
+      for (var i = 0; i < ordered.length; i++) ordered[i]['id'] as String: i,
+    };
     return LayoutBuilder(
       builder: (context, constraints) {
         if (lastWidth != 0 && lastWidth != constraints.maxWidth && tab == 0) {
@@ -642,91 +682,139 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       onRefresh: tab == 0 ? fetchMore : () => switchTab(1),
                       child: SizedBox.expand(
                         key: viewport,
-                        child: SingleChildScrollView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          controller: tab == 0 ? scroll : savedScroll,
-                          padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                tab == 0
-                                    ? 'A little more perspective.'
-                                    : 'Worth coming back to.',
-                                style: const TextStyle(
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -1,
-                                ),
+                        child: LayoutBuilder(
+                          builder: (context, bounds) {
+                            columns = math.max(
+                              1,
+                              ((bounds.maxWidth - 40 + 16) / 360).floor(),
+                            );
+                            return CustomScrollView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              controller: tab == 0 ? scroll : savedScroll,
+                              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                                250,
                               ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Ideas, useful tools, and a moment outside.',
-                              ),
-                              for (final day in days) ...[
-                                Padding(
-                                  key: tab == 0
-                                      ? dayKeys.putIfAbsent(
-                                          day,
-                                          () => GlobalKey(),
-                                        )
-                                      : null,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 16,
+                              slivers: [
+                                SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    24,
+                                    20,
+                                    0,
                                   ),
-                                  child: Text(
-                                    day,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w600,
+                                  sliver: SliverToBoxAdapter(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          tab == 0
+                                              ? 'A little more perspective.'
+                                              : 'Worth coming back to.',
+                                          style: const TextStyle(
+                                            fontSize: 30,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -1,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        const Text(
+                                          'Ideas, useful tools, and a moment outside.',
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                                LazyWaterfall(
-                                  key: waterfallKeys.putIfAbsent(
-                                    '$tab-$day',
-                                    () => GlobalKey<LazyWaterfallState>(),
-                                  ),
-                                  ids: groups[day]!
-                                      .map((r) => r['id'] as String)
-                                      .toList(),
-                                  controller: tab == 0 ? scroll : savedScroll,
-                                  viewport: viewport,
-                                  active: active,
-                                  estimate: (i, width) =>
-                                      estimateCard(groups[day]![i], width),
-                                  builder: (i) => contentCard(groups[day]![i]),
-                                  onGeometryChanged: () =>
-                                      restoreAnchor(anchor),
-                                ),
-                              ],
-                              const SizedBox(height: 24),
-                              if (tab == 0 && busy)
-                                const Center(
-                                  child: CircularProgressIndicator(),
-                                ),
-                              if (tab == 0 && !busy) ...[
-                                Text(
-                                  error ??
-                                      (exhausted
-                                          ? 'You’re caught up with the stored collection.'
-                                          : 'More collected items available.'),
-                                  textAlign: TextAlign.center,
-                                ),
-                                if (!exhausted || error != null)
-                                  Center(
-                                    child: TextButton(
-                                      onPressed: load,
+                                for (final day in days) ...[
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                      vertical: 16,
+                                    ),
+                                    sliver: SliverToBoxAdapter(
                                       child: Text(
-                                        error != null
-                                            ? 'Retry'
-                                            : 'Load older items',
+                                        day,
+                                        key: tab == 0
+                                            ? dayKeys.putIfAbsent(
+                                                day,
+                                                () => GlobalKey(),
+                                              )
+                                            : null,
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
                                   ),
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                    ),
+                                    sliver: SliverMasonryGrid(
+                                      key: ValueKey('$tab-$day'),
+                                      gridDelegate:
+                                          SliverSimpleGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: columns,
+                                          ),
+                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 16,
+                                      delegate: SliverChildBuilderDelegate(
+                                        (context, i) => KeyedSubtree(
+                                          key: ValueKey(groups[day]![i]['id']),
+                                          child: contentCard(groups[day]![i]),
+                                        ),
+                                        childCount: groups[day]!.length,
+                                        findChildIndexCallback: (key) {
+                                          final i = groups[day]!.indexWhere(
+                                            (r) =>
+                                                r['id'] ==
+                                                (key as ValueKey).value,
+                                          );
+                                          return i < 0 ? null : i;
+                                        },
+                                        addAutomaticKeepAlives: false,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                SliverPadding(
+                                  padding: const EdgeInsets.all(24),
+                                  sliver: SliverToBoxAdapter(
+                                    child: tab == 0
+                                        ? Column(
+                                            children: [
+                                              if (busy)
+                                                const Center(
+                                                  child:
+                                                      CircularProgressIndicator(),
+                                                ),
+                                              if (!busy) ...[
+                                                Text(
+                                                  error ??
+                                                      (exhausted
+                                                          ? 'You’re caught up with the stored collection.'
+                                                          : 'More collected items available.'),
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                                if (!exhausted || error != null)
+                                                  TextButton(
+                                                    onPressed: load,
+                                                    child: Text(
+                                                      error != null
+                                                          ? 'Retry'
+                                                          : 'Load older items',
+                                                    ),
+                                                  ),
+                                              ],
+                                            ],
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ),
                               ],
-                            ],
-                          ),
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -756,59 +844,6 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     ),
     child: Text(text, style: const TextStyle(fontSize: 12)),
   );
-
-  void preserveGeometry() {
-    if (tab != 0 || !mounted) return;
-    final box = viewport.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    rememberAnchor(box.localToGlobal(Offset.zero).dy);
-    restoreAnchor(anchor);
-    setState(() {});
-  }
-
-  double estimateCard(Map<String, dynamic> row, double width) {
-    final image = row['kind'] == 'image';
-    double textHeight(String text, TextStyle style, int lines) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: DefaultTextStyle.of(context).style.merge(style),
-        ),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: lines,
-      )..layout(maxWidth: math.max(1, width - 44));
-      final height = painter.height;
-      painter.dispose();
-      return height;
-    }
-
-    return (image
-            ? width *
-                  ((row['height'] as num?) ?? 9) /
-                  ((row['width'] as num?) ?? 16)
-            : 0) +
-        126 +
-        textHeight(
-          row['title'],
-          TextStyle(
-            fontSize: image ? 19 : 22,
-            height: 1.25,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -.5,
-          ),
-          3,
-        ) +
-        ((row['text'] ?? '').isEmpty
-            ? 0
-            : 12 +
-                  textHeight(
-                    row['text'],
-                    const TextStyle(fontSize: 14, height: 1.6),
-                    4,
-                  )) +
-        (row['evaluation'] == null ? 0 : 24);
-  }
 
   Future<void> download(Map<String, dynamic> row) async {
     final id = row['id'] as String;

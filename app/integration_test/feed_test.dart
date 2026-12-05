@@ -26,6 +26,7 @@ void main() {
         )
         .key!;
     await tester.ensureVisible(find.byKey(savedKey));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(savedKey));
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(seconds: 1));
@@ -36,6 +37,7 @@ void main() {
     expect(find.text('Worth coming back to.'), findsOneWidget);
     expect(find.byTooltip('Unsave'), findsWidgets);
     await tester.ensureVisible(find.byKey(savedKey));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(savedKey));
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Settings').first);

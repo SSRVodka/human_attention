@@ -66,36 +66,63 @@ class LazyPreview extends StatefulWidget {
   State<LazyPreview> createState() => _LazyPreviewState();
 }
 
-class _LazyPreviewState extends State<LazyPreview> {
-  bool visible = false;
+class _LazyPreviewState extends State<LazyPreview> with WidgetsBindingObserver {
+  bool visible = false, queued = false;
   int retry = 0;
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(check);
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(schedule);
     schedule();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(check);
+    widget.controller.removeListener(schedule);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didUpdateWidget(LazyPreview old) {
     super.didUpdateWidget(old);
+    if (old.url != widget.url) {
+      visible = false;
+      retry = 0;
+    }
     if (old.controller != widget.controller) {
-      old.controller.removeListener(check);
-      widget.controller.addListener(check);
+      old.controller.removeListener(schedule);
+      widget.controller.addListener(schedule);
     }
     schedule();
   }
 
-  void schedule() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => check());
+  void schedule() {
+    if (visible || queued) return;
+    queued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      queued = false;
+      check();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive) {
+      schedule();
+    }
+  }
+
   void check() {
-    if (!mounted) return;
+    if (!mounted || visible) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.detached) {
+      return;
+    }
     final box = context.findRenderObject() as RenderBox?;
     final port =
         widget.viewport.currentContext?.findRenderObject() as RenderBox?;
@@ -103,7 +130,7 @@ class _LazyPreviewState extends State<LazyPreview> {
     final next = (box.localToGlobal(Offset.zero) & box.size).overlaps(
       port.localToGlobal(Offset.zero) & port.size,
     );
-    if (visible != next) setState(() => visible = next);
+    if (next) setState(() => visible = true);
   }
 
   @override

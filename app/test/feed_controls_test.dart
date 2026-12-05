@@ -13,6 +13,7 @@ class StoredFeed extends Api {
   StoredFeed(this.count);
   final int count;
   int pulls = 0;
+  List<Map<String, dynamic>> updates = [];
   final completion = Completer<Map<String, dynamic>>();
   @override
   Future<Map<String, dynamic>> request(
@@ -48,7 +49,9 @@ class StoredFeed extends Api {
       };
     }
     if (path.startsWith('/updates')) {
-      return {'items': [], 'watermark': '2026-12-05T00:00:01Z'};
+      final batch = updates;
+      updates = [];
+      return {'items': batch, 'watermark': '2026-12-05T00:00:01Z'};
     }
     return {'sources': [], 'ai': 'off'};
   }
@@ -64,17 +67,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(api.pulls, 0);
       expect(find.text('Fetch more for today'), findsNothing);
-      await tester.drag(
-        find.byType(SingleChildScrollView),
-        const Offset(0, 500),
-      );
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(api.pulls, 1);
-      await tester.drag(
-        find.byType(SingleChildScrollView),
-        const Offset(0, 500),
-      );
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
       await tester.pump(const Duration(milliseconds: 300));
       expect(api.pulls, 1);
       api.completion.complete({'done': true, 'sources': []});
@@ -93,8 +90,8 @@ void main() {
       expect(find.text('Repository 0'), findsOneWidget);
       expect(find.text('Repository 100'), findsNothing);
       expect(find.byType(Card).evaluate().length, lessThan(12));
-      final view = tester.widget<SingleChildScrollView>(
-        find.byType(SingleChildScrollView),
+      final view = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
       );
       view.controller!.jumpTo(18000);
       await tester.pumpAndSettle();
@@ -144,9 +141,79 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
-    expect(find.byType(Image), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     scroll.dispose();
+  });
+
+  testWidgets(
+    'focus loss and hidden restoration retain cards and scroll offset',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(home: FeedScreen(api: StoredFeed(500))),
+      );
+      await tester.pumpAndSettle();
+      final controller = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      controller.jumpTo(2000);
+      await tester.pumpAndSettle();
+      final offset = controller.offset;
+      final count = find.byType(Card).evaluate().length;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pumpAndSettle();
+        expect(find.byType(Card).evaluate().length, count);
+        expect(controller.offset, offset);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('new daily cards preserve the current reading position', (
+    tester,
+  ) async {
+    final api = StoredFeed(100);
+    await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    scroll.jumpTo(3000);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final cards =
+        find
+            .byType(Card)
+            .evaluate()
+            .where(
+              (e) => tester.getBottomLeft(find.byWidget(e.widget)).dy > top,
+            )
+            .toList()
+          ..sort(
+            (a, b) => tester
+                .getTopLeft(find.byWidget(a.widget))
+                .dy
+                .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
+          );
+    final key = cards.first.widget.key!;
+    final before = tester.getTopLeft(find.byKey(key)).dy;
+    final rows = (await api.request('/feed'))['items'] as List;
+    api.updates = [
+      for (var i = 0; i < 10; i++)
+        {...rows[i] as Map<String, dynamic>, 'id': 'new-$i'},
+    ];
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.byKey(key), findsOneWidget);
+    expect(tester.getTopLeft(find.byKey(key)).dy, closeTo(before, 2));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('resizing preserves a virtualized reading anchor', (
@@ -160,19 +227,25 @@ void main() {
       MaterialApp(home: FeedScreen(api: StoredFeed(500))),
     );
     await tester.pumpAndSettle();
-    final view = tester.widget<SingleChildScrollView>(
-      find.byType(SingleChildScrollView),
-    );
+    final view = tester.widget<CustomScrollView>(find.byType(CustomScrollView));
     view.controller!.jumpTo(6000);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
-    final cards = find.byType(Card).evaluate().toList()
-      ..sort(
-        (a, b) => tester
-            .getTopLeft(find.byWidget(a.widget))
-            .dy
-            .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
-      );
+    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final cards =
+        find
+            .byType(Card)
+            .evaluate()
+            .where(
+              (e) => tester.getBottomLeft(find.byWidget(e.widget)).dy > top,
+            )
+            .toList()
+          ..sort(
+            (a, b) => tester
+                .getTopLeft(find.byWidget(a.widget))
+                .dy
+                .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
+          );
     final key = cards.first.widget.key!;
     final before = tester.getTopLeft(find.byKey(key)).dy;
     tester.view.physicalSize = const Size(1000, 1000);
