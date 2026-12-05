@@ -13,6 +13,101 @@ class SourcePreferences extends StatefulWidget {
   State<SourcePreferences> createState() => _SourcePreferencesState();
 }
 
+class RssPreferences extends StatefulWidget {
+  const RssPreferences({super.key, this.config = const {}});
+  final Map<String, dynamic> config;
+  @override
+  State<RssPreferences> createState() => _RssPreferencesState();
+}
+
+class _RssPreferencesState extends State<RssPreferences> {
+  late final name = TextEditingController(text: widget.config['name'] ?? '');
+  late final url = TextEditingController(text: widget.config['url'] ?? '');
+  late final topics = TextEditingController(
+    text: widget.config['topics'] ?? '',
+  );
+  @override
+  void dispose() {
+    name.dispose();
+    url.dispose();
+    topics.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(url.text.trim());
+    final valid =
+        name.text.trim().isNotEmpty &&
+        uri != null &&
+        ['http', 'https'].contains(uri.scheme) &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+    return AlertDialog(
+      title: Text(
+        widget.config.isEmpty ? 'Add RSS / Atom feed' : 'Edit subscription',
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Feed name'),
+                onChanged: (_) => setState(() {}),
+              ),
+              TextField(
+                controller: url,
+                maxLength: 2048,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'RSS / Atom URL',
+                  hintText: 'https://example.org/feed.xml',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              TextField(
+                controller: topics,
+                maxLength: 300,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'AI interests (optional)',
+                  helperText:
+                      'Used for AI filtering, not for fetching the feed.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Collection starts on your next manual refresh or scheduled pull.',
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: valid
+              ? () => Navigator.pop(context, <String, dynamic>{
+                  'name': name.text.trim(),
+                  'url': url.text.trim(),
+                  'topics': topics.text.trim(),
+                  'enabled': widget.config['enabled'] ?? true,
+                })
+              : null,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
 class _SourcePreferencesState extends State<SourcePreferences> {
   late final text = TextEditingController(text: widget.config['topics']);
   late final search = TextEditingController();

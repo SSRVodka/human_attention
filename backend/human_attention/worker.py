@@ -30,8 +30,10 @@ def retry(exc, attempts):
 
 
 def collect_once(h):
-    from .collection import collect_once as collect
-    return collect(h)
+    from .collection import collect_once as collect, publish
+    worked = collect(h)
+    publish()
+    return worked
 
 
 def evaluate_once(h):
@@ -51,7 +53,7 @@ def evaluate_once(h):
             return False
         keys = (row["item"], row["hash"], row["profile"], model)
         try:
-            result = models.evaluate(h, row["data"], row["config"]["topics"])
+            result = models.evaluate(h, row["data"], row["config"]["topics"] or "Content from my subscribed feeds")
         except Exception as exc:
             error, delay = retry(exc, row["attempts"])
             c.execute("UPDATE evaluations SET error=%s,attempts=attempts+1,due=now()+%s*interval '1 second' WHERE item=%s AND hash=%s AND profile=%s AND model=%s", (error, delay, *keys))

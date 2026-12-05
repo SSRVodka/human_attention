@@ -921,17 +921,21 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       color: accent,
                     ),
                     const SizedBox(width: 7),
-                    Text(
-                      image
-                          ? 'OUTSIDE'
-                          : repo
-                          ? 'GITHUB'
-                          : 'ARXIV',
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 11,
-                        letterSpacing: 1.5,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        image
+                            ? 'OUTSIDE'
+                            : repo
+                            ? 'GITHUB'
+                            : row['source_name'] ?? 'ARXIV',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 11,
+                          letterSpacing: 1.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     const Spacer(),
@@ -1098,7 +1102,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             children: [
                               Expanded(
                                 child: Text(
-                                  source['id'].toString().toUpperCase(),
+                                  source['config']['name'] ??
+                                      source['id'].toString().toUpperCase(),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 1,
@@ -1114,6 +1119,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
+                          if (source['config']['url'] != null)
+                            Text(source['config']['url']),
                           Text(
                             source['id'] == 'wallpaper' &&
                                     source['config']['topics']
@@ -1147,13 +1154,27 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             ),
                           TextButton(
                             onPressed: () => editSource(source),
-                            child: const Text('Edit interests'),
+                            child: Text(
+                              source['config']['url'] != null
+                                  ? 'Edit subscription'
+                                  : 'Edit interests',
+                            ),
                           ),
+                          if (source['config']['url'] != null)
+                            TextButton(
+                              onPressed: () => removeSubscription(source),
+                              child: const Text('Remove subscription'),
+                            ),
                         ],
                       ),
                     ),
                   ),
                 ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => editSubscription(),
+                icon: const Icon(Icons.rss_feed),
+                label: const Text('Add RSS / Atom feed'),
               ),
               const SizedBox(height: 12),
               const Text(
@@ -1184,7 +1205,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   Future<void> updateSource(dynamic source, Map<String, dynamic> config) async {
     try {
       await api.request(
-        '/sources/${source['id']}',
+        source['config']['url'] != null
+            ? '/subscriptions/${source['id']}'
+            : '/sources/${source['id']}',
         method: 'PUT',
         body: config,
       );
@@ -1195,6 +1218,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   }
 
   Future<void> editSource(dynamic source) async {
+    if (source['config']['url'] != null) {
+      await editSubscription(source);
+      return;
+    }
     try {
       final options = await api.request('/sources/${source['id']}/options');
       if (!mounted) return;
@@ -1211,6 +1238,40 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       message(
         'Could not load source choices. Check the connection and try again.',
       );
+    }
+  }
+
+  Future<void> editSubscription([dynamic source]) async {
+    final config = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => RssPreferences(
+        config: source == null
+            ? const {}
+            : Map<String, dynamic>.from(source['config']),
+      ),
+    );
+    if (config == null) return;
+    if (source != null) {
+      await updateSource(source, config);
+      return;
+    }
+    try {
+      await api.request('/subscriptions', method: 'POST', body: config);
+      await loadStatus();
+    } catch (_) {
+      message(
+        'Could not add feed. Check the URL and whether it is already subscribed.',
+      );
+    }
+  }
+
+  Future<void> removeSubscription(dynamic source) async {
+    try {
+      await api.request('/subscriptions/${source['id']}', method: 'DELETE');
+      await loadStatus();
+      message('Subscription removed. Saved articles remain available.');
+    } catch (_) {
+      message('Could not remove subscription.');
     }
   }
 

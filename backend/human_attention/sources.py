@@ -15,6 +15,10 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 CAPABILITIES = {"github": ["latest", "history", "search"], "arxiv": ["latest", "history", "search"], "wallpaper": ["random"]}
 
 
+def capabilities(source):
+    return ["latest", "history"] if source.startswith("rss_") else CAPABILITIES.get(source, [])
+
+
 def image_exclusions():
     providers = [s.strip() for s in os.getenv("IMAGE_EXCLUDED_PROVIDERS", "").split(',') if s.strip()]
     hosts = [s.strip().lower() for s in os.getenv("IMAGE_EXCLUDED_HOSTS", "p.ananas.chaoxing.com").split(',') if s.strip()]
@@ -44,9 +48,12 @@ def item(source, external, kind, title, url, text="", author="", published=None,
 
 
 def fetch(source, operation, config, cursor, device, h):
-    if operation not in CAPABILITIES[source]:
+    if operation not in capabilities(source):
         raise ValueError("Unsupported source operation")
     cursor = cursor or {}
+    if source.startswith("rss_"):
+        from . import rss
+        return rss.fetch(source, config, cursor, h)
     if source == "github":
         topics = [s.strip() for s in config["topics"].split(",") if s.strip()]
         index, page = cursor.get("topic", 0), cursor.get("page", 1)

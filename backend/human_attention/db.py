@@ -60,7 +60,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS source_buffers (
           source text PRIMARY KEY REFERENCES sources(id), cursor jsonb, staged jsonb NOT NULL DEFAULT '[]',
           exhausted boolean NOT NULL DEFAULT false);
-        INSERT INTO collection_requests SELECT DISTINCT request,kind,day FROM collection_runs ON CONFLICT DO NOTHING;
+        INSERT INTO collection_requests(request,kind,day) SELECT DISTINCT request,kind,day FROM collection_runs ON CONFLICT DO NOTHING;
+        ALTER TABLE collection_requests ADD COLUMN IF NOT EXISTS released timestamptz;
         CREATE INDEX IF NOT EXISTS items_collection ON items(collection_day DESC,batch DESC);
         """)
         # One-time switch from the prototype batch adapter; keep collected rows.
@@ -91,3 +92,6 @@ def initialize():
         if changed:
             c.execute("DELETE FROM source_buffers WHERE source='wallpaper'")
             c.execute("DELETE FROM sessions")
+
+        from . import identity
+        identity.initialize(c)

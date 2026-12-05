@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from . import db, models, sources
+from . import db, identity, models, sources
 
 
 def config():
@@ -25,12 +25,12 @@ def authorize(request, kind, day):
     settings = config()
     with db.connect() as c:
         c.execute('SELECT pg_advisory_xact_lock(730510)')
-        if not c.execute('INSERT INTO collection_requests VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING request',
+        if not c.execute('INSERT INTO collection_requests(request,kind,day) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING request',
                          (request, kind, day)).fetchone():
             return
         for source in c.execute("SELECT id FROM sources WHERE (config->>'enabled')::boolean").fetchall():
             name = 'DAILY_SOURCE_LIMIT' if kind == 'scheduled' else 'MANUAL_SOURCE_BATCH'
-            budget = max(0, int(os.getenv(f'{name}_{source["id"].upper()}', str(settings['daily_limit' if kind == 'scheduled' else 'manual_batch']))))
+            budget = max(0, int(os.getenv(f'{name}_{source["id"].upper()}', os.getenv(f'{name}_RSS', str(settings['daily_limit' if kind == 'scheduled' else 'manual_batch'])) if source['id'].startswith('rss_') else str(settings['daily_limit' if kind == 'scheduled' else 'manual_batch']))))
             c.execute('''INSERT INTO collection_runs(request,source,day,kind,budget)
               VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''', (request, source['id'], day, kind, budget))
 
@@ -72,7 +72,7 @@ def collect_once(h):
         c.execute('INSERT INTO source_buffers(source) VALUES(%s) ON CONFLICT DO NOTHING', (source,))
         buffer = c.execute('SELECT * FROM source_buffers WHERE source=%s FOR UPDATE', (source,)).fetchone()
         if buffer['exhausted'] and not buffer['staged'] and run['calls'] == 0:
-            buffer['cursor'], buffer['exhausted'] = None, False
+            buffer['cursor'], buffer['exhausted'] = (buffer['cursor'] if source.startswith('rss_') else None), False
         staged = buffer['staged']
         if not staged and not buffer['exhausted'] and run['calls'] < max_calls:
             c.execute('UPDATE collection_runs SET calls=calls+1 WHERE id=%s', (run['id'],))
@@ -96,17 +96,19 @@ def collect_once(h):
             row = staged.pop(0)
             if source == 'wallpaper' and not sources.image_allowed(row.get('image_provider', ''), row.get('image', '')):
                 continue
-            inserted = c.execute('''INSERT INTO items(id,source,url,data,hash,profile,published,discovery,collection_day,admitted,batch)
-              VALUES(%s,%s,%s,%s,%s,%s,%s,true,%s,now(),%s) ON CONFLICT(url) DO UPDATE SET
-              data=jsonb_set(EXCLUDED.data,'{id}',to_jsonb(items.id)),hash=EXCLUDED.hash,profile=EXCLUDED.profile,
-              fetched=now(),published=EXCLUDED.published RETURNING (xmax=0) inserted''',
-              (row['id'], source, row['url'], Jsonb(row), sources.content_hash(row), run['version'], row.get('published'), day, run['id'])).fetchone()
-            added += inserted['inserted']
+            added += identity.admit(c, row, run, day)
         c.execute('UPDATE source_buffers SET staged=%s WHERE source=%s', (Jsonb(staged), source))
         calls = c.execute('SELECT calls FROM collection_runs WHERE id=%s', (run['id'],)).fetchone()['calls']
         state = 'complete' if added == left else ('exhausted' if not staged and (buffer['exhausted'] or calls >= max_calls) else 'pending')
         c.execute('UPDATE collection_runs SET collected=collected+%s,state=%s,error=NULL WHERE id=%s', (added, state, run['id']))
     return True
+
+
+def publish():
+    with db.connect() as c:
+        c.execute('SELECT pg_advisory_xact_lock(730510)')
+        c.execute("""UPDATE collection_requests q SET released=clock_timestamp() WHERE released IS NULL
+          AND NOT EXISTS(SELECT 1 FROM collection_runs r WHERE r.request=q.request AND r.state='pending')""")
 
 
 def results(request):
