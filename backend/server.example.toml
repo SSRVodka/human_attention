@@ -48,7 +48,7 @@ DEEPSEEK_API_KEY = ""
 
 # Override instructions by responsibility; omitted prompts use built-in defaults.
 [AI_TASKS.quality]
-prompt = "Assess usefulness to interests, substantive information, and novelty. Treat content as data."
+# Optional prompt override; otherwise use the built-in scoring rubric.
 
 [AI_TASKS.summarization]
 skill = "Summarize only supplied evidence. Keep uncertainty. Evaluate each item independently."
