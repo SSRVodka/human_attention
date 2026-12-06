@@ -1,6 +1,7 @@
 from ... import config as runtime
 import re
 import httpx
+from time import monotonic
 from html import unescape
 from urllib.parse import urljoin, urlsplit
 
@@ -11,6 +12,27 @@ def preview_url(value, base=""):
     url = urljoin(base, unescape(value.strip()))
     parsed = urlsplit(url)
     return url if parsed.scheme in ("https", "http") and parsed.hostname else None
+
+
+def omit_denied_previews(items, client):
+    # Leave time for collection to finish within its lease, even on slow hosts.
+    deadline = monotonic() + 20
+    denied = {}
+    for row in items:
+        url = getattr(row, "image", None)
+        if row.kind != "article" or not url:
+            continue
+        if url not in denied:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                continue
+            try:
+                with client.stream("GET", url, timeout=min(3, remaining)) as response:
+                    denied[url] = response.status_code in (401, 403)
+            except httpx.RequestError:
+                denied[url] = False
+        if denied.get(url):
+            row.image = None
 
 
 def image_exclusions():

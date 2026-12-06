@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from ..adapters import sources
+from ..domain.contracts import ContentItem
 from ..persistence import collection as store
 from .retry import retry
 
@@ -92,6 +93,13 @@ def collect_once(client):
                     getattr(r, "image_provider", ""), getattr(r, "image", "")
                 )
             ]
+    if not failure:
+        if result:
+            sources.omit_denied_previews(result.items, client)
+        else:
+            staged = [ContentItem.model_validate(row) for row in run.staged]
+            sources.omit_denied_previews(staged, client)
+            run.staged = [row.model_dump() for row in staged]
     store.finish(run, result, failure, today())
     store.publish()
     return True

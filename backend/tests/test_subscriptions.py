@@ -5,6 +5,7 @@ from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from human_attention.api import app
@@ -37,6 +38,125 @@ def drain(h):
     raise AssertionError("Collection did not finish")
 
 
+@pytest.mark.parametrize("kind", ["rss", "telegram"])
+@pytest.mark.parametrize("status", [401, 403])
+def test_denied_previews_publish_text(kind, status):
+    from email.utils import format_datetime
+
+    client = TestClient(app)
+    client.put(f"/providers/{kind}", json={"enabled": True})
+    source = client.post(
+        "/subscriptions",
+        json={
+            "kind": kind,
+            "name": "News",
+            "url": "https://example.org/feed",
+            "target": "zaihuapd",
+        },
+    ).json()["id"]
+    with db.connect() as c:
+        c.execute(
+            "UPDATE sources SET config=jsonb_set(config,'{enabled}',to_jsonb(id=%s))",
+            (source,),
+        )
+    stamp = datetime.now(timezone.utc).replace(microsecond=0)
+    checks = []
+
+    def respond(request):
+        if request.url.host == "images.example.org":
+            checks.append(str(request.url))
+            return httpx.Response(status)
+        if kind == "rss":
+            entries = "".join(
+                f"<item><guid>{n}</guid><title>News {n}</title>"
+                f"<link>https://example.org/{n}</link><pubDate>{format_datetime(stamp)}</pubDate>"
+                '<description>Article text</description><enclosure type="image/jpeg" '
+                'url="https://images.example.org/preview.jpg"/></item>'
+                for n in range(2)
+            )
+            return httpx.Response(
+                200, text=f'<rss version="2.0"><channel>{entries}</channel></rss>'
+            )
+        return httpx.Response(
+            200,
+            text='<div class="tgme_channel_info"></div>'
+            + "".join(
+                f'<div class="tgme_widget_message" data-post="zaihuapd/{n}">'
+                '<div class="tgme_widget_message_text">Article text</div>'
+                f'<time datetime="{stamp.isoformat()}"></time>'
+                '<a class="tgme_widget_message_photo_wrap" '
+                "style=\"background-image:url('https://images.example.org/preview.jpg')\"></a></div>"
+                for n in range(2)
+            ),
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        collection.authorize("denied", "manual", collection.today())
+        drain(h)
+    cards = feed.page()["items"]
+    assert len(cards) == 2 and len(checks) == 1
+    assert all(row["text"] == "Article text" and not row.get("image") for row in cards)
+    assert all(datetime.fromisoformat(row["published"]) == stamp for row in cards)
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) n FROM thumbnail_cache").fetchone()["n"] == 0
+
+
+def test_preview_checks_stream_headers_and_preserve_temporary_failures():
+    class UnreadBody(httpx.SyncByteStream):
+        closed = False
+
+        def __iter__(self):
+            raise AssertionError("Access checks must not read image bodies")
+
+        def close(self):
+            self.closed = True
+
+    statuses = [200, 401, 403, 404, 429, 503, "timeout"]
+    rows = [
+        ContentItem.model_validate(
+            sources.item(
+                "rss",
+                status,
+                "article",
+                "News",
+                "https://example.org/news",
+                image=f"https://images.example.org/{status}",
+                original="https://images.example.org/original",
+            )
+        )
+        for status in statuses
+    ]
+    wallpaper = rows[1].model_copy(update={"kind": "image"})
+    requests, bodies = [], []
+
+    def respond(request):
+        requests.append(request)
+        status = request.url.path[1:]
+        if status == "timeout":
+            raise httpx.ReadTimeout("Slow image host", request=request)
+        body = UnreadBody()
+        bodies.append(body)
+        return httpx.Response(int(status), stream=body)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        sources.omit_denied_previews(
+            [*rows, *[r.model_copy() for r in rows], wallpaper], h
+        )
+    assert len(requests) == len(statuses)
+    assert all(request.method == "GET" for request in requests)
+    assert all(body.closed for body in bodies)
+    assert [bool(row.image) for row in rows] == [
+        True,
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert wallpaper.image and all(row.original.endswith("/original") for row in rows)
+
+
 def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypatch):
     client = TestClient(app)
     assert not any(s["kind"] == "rss" for s in client.get("/status").json()["sources"])
@@ -51,8 +171,12 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
     with db.connect() as c:
         c.execute("UPDATE provider_budgets SET manual_batch=2 WHERE kind='rss'")
     calls = []
+    image_checks = []
 
     def respond(request):
+        if request.url.path == "/preview.jpg":
+            image_checks.append(request)
+            return httpx.Response(200)
         calls.append(request)
         if request.headers.get("if-none-match") == "version-one":
             return httpx.Response(304)
@@ -72,6 +196,7 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
             drain(h)
             assert collection.results(name)["sources"][0]["collected"] == expected
     assert len(calls) == 2
+    assert len(image_checks) == 2  # One URL per fetched or buffered batch.
     cards = feed.page()["items"]
     assert all(
         r["image"] == "https://example.org/preview.jpg" and r["source_kind"] == "rss"
@@ -323,9 +448,13 @@ def test_source_publication_dates_do_not_fall_back_to_updates():
         transport=httpx.MockTransport(lambda _: httpx.Response(200, text=atom))
     ) as h:
         rows = sources.fetch(
-            Source(id="rss_dates", kind="rss", config={
-                "url": "https://example.org/feed", "name": "Dates"
-            }), None, h
+            Source(
+                id="rss_dates",
+                kind="rss",
+                config={"url": "https://example.org/feed", "name": "Dates"},
+            ),
+            None,
+            h,
         ).items
     assert rows[0].published == "2026-12-04T00:00:00+00:00"
     assert rows[1].published is None
@@ -334,7 +463,11 @@ def test_source_publication_dates_do_not_fall_back_to_updates():
     assert not fresh(rows[1].model_dump(), "rss", allow_undated=False, now=now)
     assert not fresh(rows[2].model_dump(), "rss", allow_undated=False, now=now)
     invalid = ContentItem(
-        id="unknown", source="rss", kind="article", title="Unknown",
-        url="https://example.org", published="2026-12-01"
+        id="unknown",
+        source="rss",
+        kind="article",
+        title="Unknown",
+        url="https://example.org",
+        published="2026-12-01",
     )
     assert invalid.published is None
