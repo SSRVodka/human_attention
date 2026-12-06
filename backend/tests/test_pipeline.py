@@ -49,6 +49,53 @@ def test_stable_pages_concurrent_retry_and_exhaustion():
     assert feed.page(first["cursor"]) == retries[0]
 
 
+def test_timeline_independent_of_pages_and_scoped_navigation():
+    seed(66)
+    with db.connect() as c:
+        c.execute("UPDATE items SET collection_day='2026-12-06'")
+        c.execute("UPDATE items SET collection_day='2026-12-05' WHERE source='arxiv'")
+        c.execute(
+            "UPDATE items SET collection_day='2026-12-04' WHERE source='wallpaper'"
+        )
+        c.execute("UPDATE items SET collection_day=NULL WHERE id='wallpaper:2'")
+    client = TestClient(app)
+    assert client.get("/timeline").json()["days"] == [
+        "2026-12-06",
+        "2026-12-05",
+        "2026-12-04",
+        "earlier",
+    ]
+    page = client.get("/feed?start_day=2026-12-05").json()
+    rows = list(page["items"])
+    while not page["exhausted"]:
+        page = client.get("/feed", params={"cursor": page["cursor"]}).json()
+        rows.extend(page["items"])
+    assert len(rows) == len({r["id"] for r in rows}) == 44
+    assert {r["collection_day"] for r in rows} == {"2026-12-05", "2026-12-04", None}
+    assert (
+        client.get("/feed?start_day=earlier").json()["items"][0]["id"] == "wallpaper:2"
+    )
+    assert client.get("/feed?start_day=invalid").status_code == 400
+    assert client.get("/feed").json()["items"][0]["collection_day"] == "2026-12-06"
+    with db.connect() as c:
+        c.execute(
+            "INSERT INTO analysis_jobs(item,context,input,result,deadline) VALUES('arxiv:1','{}','{}','{\"quality\":80}',now())"
+        )
+        c.execute("INSERT INTO publications(item,ready) VALUES('arxiv:4',false)")
+        c.execute("UPDATE items SET disliked=true WHERE id='wallpaper:2'")
+        c.execute(
+            "UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id='github'"
+        )
+    assert client.get("/timeline?minimum=70&unscored=false").json()["days"] == [
+        "2026-12-05"
+    ]
+    assert [
+        r["id"] for r in client.get("/feed?minimum=70&unscored=false").json()["items"]
+    ] == ["arxiv:1"]
+    assert client.get("/timeline?minimum=90&unscored=false").json()["days"] == []
+    assert client.get("/timeline").json()["days"] == ["2026-12-05", "2026-12-04"]
+
+
 def test_feedback_and_settings_persist():
     seed(9)
     client = TestClient(app)

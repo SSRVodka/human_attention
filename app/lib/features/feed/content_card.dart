@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'source_identity.dart';
+
 import '../../data/models.dart';
 import '../media/media.dart';
 
@@ -53,7 +55,7 @@ class ContentCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (image)
+          if (image || row.image != null)
             AspectRatio(
               aspectRatio: row.width / row.height,
               child: LazyPreview(
@@ -69,23 +71,11 @@ class ContentCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(
-                      image
-                          ? Icons.landscape_outlined
-                          : repo
-                          ? Icons.code
-                          : Icons.auto_stories_outlined,
-                      size: 16,
-                      color: accent,
-                    ),
+                    Icon(row.sourceIcon, size: 16, color: accent),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Text(
-                        image
-                            ? 'OUTSIDE'
-                            : repo
-                            ? 'GITHUB'
-                            : row.sourceName ?? 'ARXIV',
+                        row.sourceLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

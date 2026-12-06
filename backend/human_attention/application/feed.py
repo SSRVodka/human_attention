@@ -2,12 +2,25 @@ from ..persistence import feed as store
 from ..adapters import ai, sources
 
 
-def page(cursor=None):
+def page(cursor=None, start_day=None, minimum=0, unscored=True):
+    from ..domain.contracts import ApplicationError
+
+    try:
+        store.validate_scope(start_day, minimum, unscored)
+    except (ValueError, TypeError):
+        raise ApplicationError(400, "Invalid feed date or quality filter")
     return store.page(
         cursor,
         ai.identity(),
         sources.image_exclusions(),
+        start_day,
+        minimum,
+        unscored,
     )
+
+
+def timeline(minimum=0, unscored=True):
+    return store.timeline(sources.image_exclusions(), minimum, unscored)
 
 
 def updates(since):

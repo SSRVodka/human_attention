@@ -15,6 +15,22 @@ class Repository {
   Future<FeedPage> updates(String watermark) async => FeedPage.fromJson(
     await api.request('/updates?since=${Uri.encodeComponent(watermark)}'),
   );
+  Future<FeedPage> pageFrom(
+    String? day,
+    int minimum,
+    bool unscored,
+  ) async => FeedPage.fromJson(
+    await api.request(
+      '/feed?${Uri(queryParameters: {'start_day': ?day, 'minimum': '$minimum', 'unscored': '$unscored'}).query}',
+    ),
+  );
+  Future<List<String>> timeline(int minimum, bool unscored) async {
+    final data = await api.request(
+      '/timeline?minimum=$minimum&unscored=$unscored',
+    );
+    return (data['days'] as List? ?? []).cast<String>();
+  }
+
   Future<List<FeedItem>> saved() async =>
       FeedPage.fromJson(await api.request('/saved')).items;
   Future<ServerStatus> status() async =>

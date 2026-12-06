@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .domain.contracts import (
@@ -32,8 +32,18 @@ async def application_error(request: Request, exc: ApplicationError):
 
 
 @app.get("/feed")
-def get_feed(cursor: str | None = None):
-    return feed.page(cursor)
+def get_feed(
+    cursor: str | None = None,
+    start_day: str | None = None,
+    minimum: int = Query(0, ge=0, le=100),
+    unscored: bool = True,
+):
+    return feed.page(cursor, start_day, minimum, unscored)
+
+
+@app.get("/timeline")
+def timeline(minimum: int = Query(0, ge=0, le=100), unscored: bool = True):
+    return feed.timeline(minimum, unscored)
 
 
 @app.patch("/items/{item_id}")

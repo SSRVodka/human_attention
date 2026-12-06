@@ -11,6 +11,9 @@ class FeedController extends ChangeNotifier {
   FeedController(this.repository);
   final Repository repository;
   List<FeedItem> items = [], saved = [];
+  List<String> days = [];
+  String? startDay, timelineError;
+  int _indexGeneration = 0;
   String? cursor, watermark, error, refreshId;
   bool busy = false, exhausted = false, refreshing = false, checking = false;
   String phase = 'idle';
@@ -23,12 +26,24 @@ class FeedController extends ChangeNotifier {
             : r.relevance! >= minimumQuality,
       )
       .toList();
-  void filter(int minimum, bool unscored) {
-    beforePrepend?.call();
+  Future<void> filter(int minimum, bool unscored) async {
     minimumQuality = minimum;
     includeUnscored = unscored;
+    await load(refresh: true);
+  }
+
+  Future<void> loadTimeline() async {
+    final request = ++_indexGeneration;
+    try {
+      final result = await repository.timeline(minimumQuality, includeUnscored);
+      if (_disposed || request != _indexGeneration) return;
+      days = result;
+      timelineError = null;
+    } catch (_) {
+      if (_disposed || request != _indexGeneration) return;
+      timelineError = 'Could not load timeline dates. Retry';
+    }
     changed();
-    afterPrepend?.call();
   }
 
   bool _disposed = false;
@@ -53,12 +68,17 @@ class FeedController extends ChangeNotifier {
       items = [];
       exhausted = false;
     }
+    if (cursor == null) loadTimeline();
     final current = _generation;
     busy = true;
     error = null;
     changed();
     try {
-      final page = await repository.page(cursor);
+      final page =
+          cursor == null &&
+              (startDay != null || minimumQuality != 0 || !includeUnscored)
+          ? await repository.pageFrom(startDay, minimumQuality, includeUnscored)
+          : await repository.page(cursor);
       if (_disposed || current != _generation) return;
       final known = items.map((r) => r.id).toSet();
       items.addAll(page.items.where((r) => known.add(r.id)));
@@ -108,7 +128,19 @@ class FeedController extends ChangeNotifier {
     try {
       final page = await repository.updates(watermark!);
       if (_disposed || current != _generation) return;
-      final added = mixNewCards(page.items, items);
+      final scoped = page.items
+          .where(
+            (r) =>
+                startDay == null ||
+                r.collectionDay == null ||
+                (startDay != 'earlier' &&
+                    r.collectionDay!.compareTo(startDay!) <= 0),
+          )
+          .toList();
+      final added = mixNewCards(scoped, items);
+      if (page.items.isNotEmpty || days.isEmpty || timelineError != null) {
+        loadTimeline();
+      }
       watermark = page.watermark;
       final phaseChanged = phase != page.phase;
       phase = page.phase;

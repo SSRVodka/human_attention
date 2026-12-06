@@ -6,7 +6,17 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 from . import rss
-from .common import get, item
+from .common import get, item, preview_url
+
+
+def preview(post):
+    images = (post.get("preview") or {}).get("images", [])
+    sizes = images[0].get("resolutions", []) if images else []
+    candidates = sorted(sizes, key=lambda s: s.get("width", 0), reverse=True)
+    for size in candidates:
+        if size.get("width", 0) <= 1000 and (url := preview_url(size.get("url"))):
+            return url
+    return preview_url(post.get("thumbnail"))
 
 
 def fetch(source, operation, config, cursor, device, h):
@@ -57,6 +67,7 @@ def fetch(source, operation, config, cursor, device, h):
                 datetime.fromtimestamp(post["created_utc"], timezone.utc).isoformat(),
                 score=post.get("score", 0),
                 source_name=config["name"],
+                image=preview(post),
             )
         )
     return rows, None, True
@@ -75,6 +86,7 @@ def _html(source, config, body):
             continue
         author = post.select_one("a.author")
         score = post.get("data-score", "0")
+        photo = post.select_one("a.thumbnail img[src]")
         rows.append(
             item(
                 source,
@@ -86,6 +98,9 @@ def _html(source, config, body):
                 published=stamp["datetime"] if stamp else None,
                 source_name=config["name"],
                 score=int(score) if score.lstrip("-").isdigit() else 0,
+                image=preview_url(photo["src"], "https://old.reddit.com")
+                if photo
+                else None,
             )
         )
     return rows

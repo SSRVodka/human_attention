@@ -1,5 +1,6 @@
 import base64
 import json
+from datetime import date
 
 from psycopg.types.json import Jsonb
 
@@ -11,9 +12,9 @@ from ..domain.ordering import mix
 from ..domain.contracts import ApplicationError
 
 
-def encode(session, position):
+def encode(session, position, scope):
     return (
-        base64.urlsafe_b64encode(json.dumps([str(session), position]).encode())
+        base64.urlsafe_b64encode(json.dumps([str(session), position, scope]).encode())
         .decode()
         .rstrip("=")
     )
@@ -23,17 +24,57 @@ def decode(cursor):
     try:
         from uuid import UUID
 
-        session, position = json.loads(
-            base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        )
+        parts = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        session, position = parts[:2]
+        scope = parts[2] if len(parts) == 3 else [None, 0, True]
+        validate_scope(*scope)
         if type(position) is not int or position < 0:
             raise ValueError()
-        return UUID(session), position
+        return UUID(session), position, scope
     except (ValueError, TypeError, json.JSONDecodeError):
         raise ApplicationError(400, "Invalid feed cursor")
 
 
-def page(cursor, model, exclusions):
+def validate_scope(day, minimum, unscored):
+    if day is not None and day != "earlier":
+        date.fromisoformat(day)
+    if (
+        type(minimum) is not int
+        or not 0 <= minimum <= 100
+        or type(unscored) is not bool
+    ):
+        raise ValueError("Invalid quality filter")
+
+
+def eligibility(exclusions, minimum=0, unscored=True):
+    return (
+        """(s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)
+        AND (s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+          AND COALESCE(i.data->>'image','') !~* %s))
+        AND (CASE WHEN a.result->>'quality' IS NULL THEN %s
+          ELSE (a.result->>'quality')::numeric >= %s END)""",
+        (*exclusions, unscored, minimum),
+    )
+
+
+def timeline(exclusions, minimum=0, unscored=True):
+    where, params = eligibility(exclusions, minimum, unscored)
+    with db.connect() as c:
+        rows = c.execute(
+            f"""SELECT DISTINCT i.collection_day FROM items i JOIN sources s ON s.id=i.source
+            LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+            WHERE {where} ORDER BY i.collection_day DESC NULLS LAST""",
+            params,
+        ).fetchall()
+    return {
+        "days": [
+            str(r["collection_day"]) if r["collection_day"] else "earlier" for r in rows
+        ]
+    }
+
+
+def page(cursor, model, exclusions, start_day=None, minimum=0, unscored=True):
+    scope = [start_day, minimum, unscored]
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         phase = busy(c)
@@ -41,12 +82,14 @@ def page(cursor, model, exclusions):
         day = str(local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai")))
         c.execute("DELETE FROM sessions WHERE created<now()-interval '24 hours'")
         if cursor:
-            session, position = decode(cursor)
+            session, position, scope = decode(cursor)
         else:
             session = c.execute(
                 "INSERT INTO sessions DEFAULT VALUES RETURNING id"
             ).fetchone()["id"]
             position = 0
+        start_day, minimum, unscored = scope
+        where, params = eligibility(exclusions, minimum, unscored)
         if not c.execute(
             "SELECT id FROM sessions WHERE id=%s FOR UPDATE", (session,)
         ).fetchone():
@@ -73,7 +116,7 @@ def page(cursor, model, exclusions):
         ):
             raise ApplicationError(400, "Cursor is ahead of this session")
         rows = c.execute(
-            """WITH candidates AS (SELECT i.*,a.result,a.state analysis_state,rt.score rating,
+            f"""WITH candidates AS (SELECT i.*,a.result,a.state analysis_state,rt.score rating,
               q.request refresh_id,q.kind trigger,pr.context->>'mode' mode,s.kind source_kind,
               row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY
                 CASE WHEN s.kind IN ('arxiv','github') THEN i.published END DESC NULLS LAST, md5(i.id || %s)) rank
@@ -81,13 +124,18 @@ def page(cursor, model, exclusions):
               LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
               LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
               LEFT JOIN collection_requests q ON q.request=r.request LEFT JOIN pipeline_runs pr ON pr.request=q.request
-              WHERE (s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)
-              AND (s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
-                AND COALESCE(i.data->>'image','') !~* %s))
+              WHERE {where}
+              AND (%s::text IS NULL OR i.collection_day IS NULL OR i.collection_day<=%s::date)
               AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id))
               SELECT * FROM candidates WHERE rank<=21 ORDER BY collection_day DESC NULLS LAST,source,rank
               LIMIT (SELECT 21*count(*) FROM sources)""",
-            (str(session), *exclusions, session),
+            (
+                str(session),
+                *params,
+                start_day,
+                None if start_day == "earlier" else start_day,
+                session,
+            ),
         ).fetchall()
         previous = None
         if position:
@@ -108,7 +156,7 @@ def page(cursor, model, exclusions):
             "items": cards,
             "activity": activity,
             "day": day,
-            "cursor": encode(session, position + 1),
+            "cursor": encode(session, position + 1, scope),
             "ai": model,
             "exhausted": len(rows) <= 20,
             "watermark": c.execute("SELECT clock_timestamp() t")
@@ -122,7 +170,7 @@ def page(cursor, model, exclusions):
                 (session, position, Jsonb(payload)),
             )
         else:
-            payload["cursor"] = encode(session, position)
+            payload["cursor"] = encode(session, position, scope)
         return payload
 
 
@@ -136,6 +184,7 @@ def card(row):
     )
     return {
         **row["data"],
+        "source_kind": row.get("source_kind", row["source"]),
         "saved": row["saved"],
         "disliked": row["disliked"],
         "evaluation": row.get("result"),

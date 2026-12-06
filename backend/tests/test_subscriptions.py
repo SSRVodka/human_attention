@@ -56,7 +56,7 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
         if request.headers.get("if-none-match") == "version-one":
             return httpx.Response(304)
         entries = "".join(
-            f"<item><guid>{n}</guid><title>Entry {n}</title><link>https://example.org/{n}?utm_source=rss</link><description>&lt;b&gt;Useful&lt;/b&gt;</description></item>"
+            f'<item><guid>{n}</guid><title>Entry {n}</title><link>https://example.org/{n}?utm_source=rss</link><description>&lt;b&gt;Useful&lt;/b&gt;</description><enclosure url="https://example.org/preview.jpg" type="image/jpeg"/></item>'
             for n in range(3)
         )
         return httpx.Response(
@@ -72,6 +72,28 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
             assert collection.results(name)["sources"][0]["collected"] == expected
     assert len(calls) == 2
     cards = feed.page()["items"]
+    assert all(
+        r["image"] == "https://example.org/preview.jpg" and r["source_kind"] == "rss"
+        for r in cards
+    )
+    from io import BytesIO
+    from PIL import Image
+
+    body = BytesIO()
+    Image.new("RGB", (32, 24), "blue").save(body, format="PNG")
+    previews = []
+
+    def photo(request):
+        previews.append(str(request.url))
+        return httpx.Response(200, content=body.getvalue())
+
+    monkeypatch.setattr(
+        sources, "client", lambda: httpx.Client(transport=httpx.MockTransport(photo))
+    )
+    assert previews == []
+    assert client.get("/items/" + cards[0]["id"] + "/thumbnail").status_code == 200
+    assert client.get("/items/" + cards[1]["id"] + "/thumbnail").status_code == 200
+    assert previews == ["https://example.org/preview.jpg"]
     assert len(cards) == 3 and all(
         r["text"] == "Useful" and "?" not in r["url"] for r in cards
     )

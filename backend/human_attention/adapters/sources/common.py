@@ -1,6 +1,16 @@
 from ... import config as runtime
 import re
 import httpx
+from html import unescape
+from urllib.parse import urljoin, urlsplit
+
+
+def preview_url(value, base=""):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    url = urljoin(base, unescape(value.strip()))
+    parsed = urlsplit(url)
+    return url if parsed.scheme in ("https", "http") and parsed.hostname else None
 
 
 def image_exclusions():

@@ -159,6 +159,10 @@ def test_google_news_query_and_publisher_metadata():
 
 def test_telegram_captions_identity_and_private_preview_failure():
     html = '<div class="tgme_channel_info"></div><div class="tgme_widget_message" data-post="example/1"><div class="tgme_widget_message_text">Caption<br/>More text</div><time datetime="2026-12-04T09:00:00+00:00"></time></div><div class="tgme_widget_message" data-post="example/2"></div>'
+    html = html.replace(
+        "<time ",
+        '<a class="tgme_widget_message_photo_wrap" style="background-image:url(\'https://example.org/photo.jpg\')"></a><time ',
+    )
     source = Source(
         id="tg", kind="telegram", config={"target": "example", "name": "Channel"}
     )
@@ -168,6 +172,7 @@ def test_telegram_captions_identity_and_private_preview_failure():
         result = sources.fetch(source, None, h)
     assert result.items[0].id == "tg:example/1"
     assert result.items[0].url == "https://t.me/example/1"
+    assert result.items[0].image == "https://example.org/photo.jpg"
     assert result.diagnostics == ["Skipped 1 media-only or service messages"]
     with httpx.Client(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, text="login"))
@@ -183,7 +188,7 @@ def test_reddit_native_identity_across_fallbacks(transport):
             return (
                 httpx.Response(
                     200,
-                    text='<div class="thing" data-fullname="t3_abc" data-permalink="/r/python/comments/abc/title/" data-score="12"><a class="title">Title</a><a class="author">author</a></div>',
+                    text='<div class="thing" data-fullname="t3_abc" data-permalink="/r/python/comments/abc/title/" data-score="12"><a class="title">Title</a><a class="author">author</a><a class="thumbnail"><img src="//example.org/preview.jpg"/></a></div>',
                 )
                 if transport == "html"
                 else httpx.Response(403)
@@ -202,6 +207,22 @@ def test_reddit_native_identity_across_fallbacks(transport):
                                         "title": "Title",
                                         "permalink": "/r/python/comments/abc/title/",
                                         "created_utc": 1796374800,
+                                        "preview": {
+                                            "images": [
+                                                {
+                                                    "resolutions": [
+                                                        {
+                                                            "width": 640,
+                                                            "url": "https://example.org/preview.jpg",
+                                                        },
+                                                        {
+                                                            "width": 1080,
+                                                            "url": "https://example.org/large.jpg",
+                                                        },
+                                                    ]
+                                                }
+                                            ]
+                                        },
                                     },
                                 }
                             ]
@@ -213,7 +234,7 @@ def test_reddit_native_identity_across_fallbacks(transport):
             )
         return httpx.Response(
             200,
-            text='<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_abc</id><title>Title</title><link href="https://www.reddit.com/r/python/comments/abc/title/"/></entry></feed>',
+            text='<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_abc</id><title>Title</title><link href="https://www.reddit.com/r/python/comments/abc/title/"/><content type="html">&lt;img src="https://example.org/preview.jpg"/&gt;</content></entry></feed>',
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as h:
@@ -227,6 +248,7 @@ def test_reddit_native_identity_across_fallbacks(transport):
             h,
         )
     assert result.items[0].id == "rd:t3_abc"
+    assert result.items[0].image == "https://example.org/preview.jpg"
 
 
 def test_apify_one_start_across_pending_claims_and_actor_format(monkeypatch):
@@ -257,6 +279,11 @@ def test_apify_one_start_across_pending_claims_and_actor_format(monkeypatch):
                     "text": "A &amp; B",
                     "created_at": "Fri Dec 04 09:00:00 +0000 2026",
                     "user": {"handle": "example"},
+                    "tweet": {
+                        "media": {
+                            "image_links": ["https://pbs.twimg.com/media/photo.jpg"]
+                        }
+                    },
                 }
             ],
         )
@@ -271,6 +298,42 @@ def test_apify_one_start_across_pending_claims_and_actor_format(monkeypatch):
     assert len(starts) == 1 and starts[0]["profile_urls"] == ["https://x.com/example"]
     assert not first.exhausted and not second.exhausted and final.exhausted
     assert final.items[0].id == "x_test:123" and final.items[0].text == "A & B"
+    assert final.items[0].image == "https://pbs.twimg.com/media/photo.jpg?name=small"
+
+
+def test_rss_image_metadata_precedence_and_text_only_entries():
+    from human_attention.adapters.sources import rss, x
+
+    entry = {
+        "media_thumbnail": [
+            {"url": "javascript:bad"},
+            {"url": "/thumb.jpg?a=1&amp;b=2"},
+        ],
+        "enclosures": [{"href": "/photo.jpg", "type": "image/jpeg"}],
+        "summary": '<img src="/pixel" width="1"/><img src="/inline.jpg"/>',
+    }
+    base = "https://example.org/feed"
+    assert rss.preview(entry, base) == "https://example.org/thumb.jpg?a=1&b=2"
+    del entry["media_thumbnail"]
+    assert rss.preview(entry, base) == "https://example.org/photo.jpg"
+    del entry["enclosures"]
+    assert rss.preview(entry, base) == "https://example.org/inline.jpg"
+    assert rss.preview({"summary": "Text only"}, base) is None
+    assert (
+        x.preview(
+            {
+                "extended_entities": {
+                    "media": [
+                        {
+                            "type": "photo",
+                            "media_url_https": "https://example.org/photo.jpg",
+                        }
+                    ]
+                }
+            }
+        )
+        == "https://example.org/photo.jpg"
+    )
 
 
 def test_github_trending_priority_shared_quota_and_buffer(monkeypatch):

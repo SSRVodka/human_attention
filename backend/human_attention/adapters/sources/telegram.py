@@ -1,7 +1,8 @@
 """Text and captions from public Telegram channel previews."""
 
 from bs4 import BeautifulSoup
-from .common import get, item
+import re
+from .common import get, item, preview_url
 
 
 def fetch(source, operation, config, cursor, device, h):
@@ -19,6 +20,12 @@ def fetch(source, operation, config, cursor, device, h):
             skipped += 1
             continue
         body = text.get_text("\n", strip=True)
+        photo = message.select_one(".tgme_widget_message_photo_wrap")
+        image = (
+            re.search(r"url\(['\"]?([^'\")]+)", photo.get("style", ""))
+            if photo
+            else None
+        )
         rows.append(
             item(
                 source,
@@ -30,6 +37,7 @@ def fetch(source, operation, config, cursor, device, h):
                 channel,
                 stamp["datetime"] if stamp else None,
                 source_name=config["name"],
+                image=preview_url(image[1]) if image else None,
             )
         )
     diagnostics = (

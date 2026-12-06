@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 import feedparser
+from .common import preview_url
 
 
 class PlainText(HTMLParser):
@@ -14,10 +15,15 @@ class PlainText(HTMLParser):
         super().__init__()
         self.parts = []
         self.hidden = 0
+        self.images = []
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self.hidden += 1
+        if tag == "img" and not self.hidden:
+            attrs = dict(attrs)
+            if not any(attrs.get(d) in ("0", "1") for d in ("width", "height")):
+                self.images.append(attrs.get("src"))
 
     def handle_endtag(self, tag):
         if tag in ("script", "style"):
@@ -32,6 +38,29 @@ def plain(value):
     parser = PlainText()
     parser.feed(value or "")
     return " ".join(" ".join(parser.parts).split())
+
+
+def preview(entry, base):
+    candidates = [m.get("url") for m in entry.get("media_thumbnail", [])]
+    candidates += [
+        m.get("url")
+        for m in entry.get("media_content", [])
+        if m.get("medium") == "image" or m.get("type", "").startswith("image/")
+    ]
+    candidates += [
+        m.get("href")
+        for m in entry.get("enclosures", [])
+        if m.get("type", "").startswith("image/")
+    ]
+    for text in [v.get("value", "") for v in entry.get("content", [])] + [
+        entry.get("summary", "")
+    ]:
+        parser = PlainText()
+        parser.feed(text)
+        candidates.extend(parser.images)
+    return next(
+        (url for value in candidates if (url := preview_url(value, base))), None
+    )
 
 
 def fetch(source, operation, config, cursor, device, h):
@@ -98,6 +127,7 @@ def fetch(source, operation, config, cursor, device, h):
                     or config["name"],
                     published,
                     source_name=config["name"],
+                    image=preview(entry, link or str(response.url)),
                 )
             )
         return (

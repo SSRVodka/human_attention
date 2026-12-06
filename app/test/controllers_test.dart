@@ -17,6 +17,11 @@ class MemoryRepository extends Repository {
   int analyses = 0;
   String day = "2026-12-05";
   @override
+  Future<List<String>> timeline(int minimum, bool unscored) async => [day];
+  @override
+  Future<FeedPage> pageFrom(String? day, int minimum, bool unscored) =>
+      updates('start');
+  @override
   Future<void> analyze(String id) async {
     analyses++;
   }
@@ -122,9 +127,9 @@ void main() {
     await controller.checkUpdates();
     expect(controller.items.map((r) => r.id), order);
     expect(anchors, 1);
-    controller.filter(70, true);
+    await controller.filter(70, true);
     expect(controller.visibleItems.length, 9);
-    controller.filter(70, false);
+    await controller.filter(70, false);
     expect(controller.visibleItems.length, 3);
     final card = controller.items.first;
     await Future.wait([controller.analyze(card), controller.analyze(card)]);

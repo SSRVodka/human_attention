@@ -2,6 +2,12 @@ class FeedItem {
   FeedItem.fromJson(Map<String, dynamic> json)
     : id = json['id'] as String? ?? '',
       source = json['source'] as String? ?? '',
+      sourceKind =
+          json['source_kind'] as String? ??
+          (json['source'] as String? ?? '').replaceFirst(
+            RegExp(r'_[0-9a-f-]+$'),
+            '',
+          ),
       kind = json['kind'] as String? ?? '',
       title = json['title'] as String? ?? '',
       url = json['url'] as String? ?? '',
@@ -13,6 +19,7 @@ class FeedItem {
       collectionDay = json['collection_day'] as String?,
       refreshId = json['refresh_id'] as String?,
       original = json['original'] as String?,
+      image = json['image'] as String?,
       width = (json['width'] as num?)?.toDouble() ?? 16,
       height = (json['height'] as num?)?.toDouble() ?? 9,
       stars = (json['stars'] as num?)?.toInt() ?? 0,
@@ -27,6 +34,7 @@ class FeedItem {
       viewed = json['viewed'] == true;
   final String id;
   final String source;
+  final String sourceKind;
   final String kind;
   final String title;
   final String url;
@@ -36,7 +44,7 @@ class FeedItem {
   final String? sourceName;
   final String? published;
   final String? collectionDay, refreshId;
-  final String? original;
+  final String? original, image;
   final double width;
   final double height;
   final int stars;

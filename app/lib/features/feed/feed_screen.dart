@@ -15,6 +15,7 @@ import '../media/media.dart';
 import 'feed_controller.dart';
 import 'content_card.dart';
 import 'timeline_rail.dart';
+import 'saved_list.dart';
 
 class FeedScreen extends StatefulWidget {
   const FeedScreen({super.key, this.api});
@@ -148,6 +149,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   Future<void> load({bool refresh = false}) async {
     if (refresh) {
+      anchor = null;
+      dayKeys.clear();
       keys.clear();
       visibleSince.clear();
       viewed.clear();
@@ -304,12 +307,16 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                         PopupMenuButton<int>(
                           tooltip: 'Filter quality',
                           icon: const Icon(Icons.filter_list),
-                          onSelected: (v) => controller.filter(
-                            v < 0 ? controller.minimumQuality : v,
-                            v < 0
-                                ? !controller.includeUnscored
-                                : controller.includeUnscored,
-                          ),
+                          onSelected: (v) {
+                            anchor = null;
+                            if (scroll.hasClients) scroll.jumpTo(0);
+                            controller.filter(
+                              v < 0 ? controller.minimumQuality : v,
+                              v < 0
+                                  ? !controller.includeUnscored
+                                  : controller.includeUnscored,
+                            );
+                          },
                           itemBuilder: (_) => [
                             for (final v in [0, 50, 70, 90])
                               PopupMenuItem(
@@ -368,7 +375,51 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               await load(refresh: true);
                             },
                           )
-                        : collectionView(),
+                        : Column(
+                            children: [
+                              if (tab == 1)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: SegmentedButton<bool>(
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: true,
+                                        icon: Icon(Icons.view_list_outlined),
+                                        label: Text('List'),
+                                      ),
+                                      ButtonSegment(
+                                        value: false,
+                                        icon: Icon(Icons.grid_view_outlined),
+                                        label: Text('Cards'),
+                                      ),
+                                    ],
+                                    selected: {appearance.savedList},
+                                    onSelectionChanged: (value) {
+                                      if (savedScroll.hasClients) {
+                                        savedScroll.jumpTo(0);
+                                      }
+                                      setState(() {
+                                        appearance.updateSavedList(
+                                          value.single,
+                                        );
+                                      });
+                                    },
+                                  ),
+                                ),
+                              Expanded(
+                                child: tab == 1 && appearance.savedList
+                                    ? SavedList(
+                                        items: saved,
+                                        scroll: savedScroll,
+                                        onRefresh: () => controller.loadSaved(),
+                                        onOpen: (item) => open(item.url),
+                                        onUnsave: (item) =>
+                                            feedback(item, 'saved', false),
+                                      )
+                                    : collectionView(),
+                              ),
+                            ],
+                          ),
                   ),
                 ],
               ),
@@ -478,13 +529,18 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     await loadStatus();
   }
 
-  void jumpToDay(String day) {
+  Future<void> jumpToDay(String day) async {
     final context = dayKeys[day]?.currentContext;
     if (context != null) {
       Scrollable.ensureVisible(
         context,
         duration: const Duration(milliseconds: 250),
       );
+    } else {
+      controller.startDay = day == 'Earlier collection' ? 'earlier' : day;
+      selectedDay = day;
+      newItems = 0;
+      await load(refresh: true);
     }
   }
 
@@ -504,6 +560,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
             : b.compareTo(a),
       );
     final ordered = [for (final day in days) ...groups[day]!];
+    final timelineDays = controller.days.isEmpty
+        ? days
+        : controller.days
+              .map((day) => day == 'earlier' ? 'Earlier collection' : day)
+              .toList();
     layoutIndexes = {for (var i = 0; i < ordered.length; i++) ordered[i].id: i};
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -516,22 +577,27 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
           children: [
             if (wide && tab == 0 && appearance.timelineVisible)
               TimelineRail(
-                days: days,
+                days: timelineDays,
                 selected: selectedDay,
                 onSelect: jumpToDay,
               ),
             Expanded(
               child: Column(
                 children: [
+                  if (tab == 0 && controller.timelineError != null)
+                    TextButton(
+                      onPressed: controller.loadTimeline,
+                      child: Text(controller.timelineError!),
+                    ),
                   if ((!wide || !appearance.timelineVisible) &&
-                      days.isNotEmpty &&
+                      timelineDays.isNotEmpty &&
                       tab == 0)
                     DropdownButton<String>(
-                      value: days.contains(selectedDay)
+                      value: timelineDays.contains(selectedDay)
                           ? selectedDay
-                          : days.first,
+                          : timelineDays.first,
                       underline: const SizedBox.shrink(),
-                      items: days
+                      items: timelineDays
                           .map(
                             (d) => DropdownMenuItem(value: d, child: Text(d)),
                           )

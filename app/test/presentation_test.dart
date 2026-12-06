@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:human_attention/data/models.dart';
 import 'package:human_attention/features/feed/content_card.dart';
+import 'package:human_attention/features/feed/source_identity.dart';
+import 'package:human_attention/features/media/media.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:human_attention/features/feed/feed_order.dart';
@@ -12,6 +14,65 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'news previews use lazy thumbnails and source icons are distinct',
+    (tester) async {
+      final kinds = [
+        'google_news',
+        'rss',
+        'telegram',
+        'reddit',
+        'x',
+        'arxiv',
+        'github',
+        'wallpaper',
+      ];
+      expect(
+        kinds
+            .map((kind) => FeedItem.fromJson({'source_kind': kind}).sourceIcon)
+            .toSet()
+            .length,
+        8,
+      );
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ContentCard(
+                row: FeedItem.fromJson({
+                  'source_kind': 'google_news',
+                  'source_name': 'Private topic',
+                  'kind': 'article',
+                  'title': 'Headline',
+                  'image': 'https://source.example/photo.jpg',
+                }),
+                thumbnail: 'http://localhost/items/news/thumbnail',
+                scroll: scroll,
+                viewport: GlobalKey(),
+                downloading: false,
+                onOpen: () {},
+                onDownload: () {},
+                onFeedback: (_, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Google News'), findsOneWidget);
+      expect(find.text('Private topic'), findsNothing);
+      expect(
+        tester.widget<LazyPreview>(find.byType(LazyPreview)).url,
+        'http://localhost/items/news/thumbnail',
+      );
+      expect(
+        find.byType(Image),
+        findsNothing,
+      ); // The preview is outside a mounted viewport.
+      expect(find.text('Headline'), findsOneWidget);
+    },
+  );
   testWidgets('GitHub stars align with the right edge of the header', (
     tester,
   ) async {

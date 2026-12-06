@@ -4,13 +4,20 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:human_attention/main.dart' as app;
 import 'package:human_attention/features/settings/appearance.dart';
+import 'package:human_attention/features/feed/timeline_rail.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('live feed, saved items, and source settings', (tester) async {
     final preferences = await SharedPreferences.getInstance();
     final before = {
-      for (final key in ['theme', 'accent', 'customAccent', 'timelineVisible'])
+      for (final key in [
+        'theme',
+        'accent',
+        'customAccent',
+        'timelineVisible',
+        'savedList',
+      ])
         key: preferences.get(key),
     };
     addTearDown(() async {
@@ -37,7 +44,41 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     expect(find.text('Open source'), findsWidgets);
-    expect(find.text('AI off'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^AI (on|off)$')), findsOneWidget);
+    final rail = find.byType(TimelineRail);
+    final dropdown = find.byType(DropdownButton<String>);
+    final days = rail.evaluate().isNotEmpty
+        ? tester.widget<TimelineRail>(rail).days
+        : tester
+              .widget<DropdownButton<String>>(dropdown)
+              .items!
+              .map((item) => item.value!)
+              .toList();
+    if (days.length > 1) {
+      final select = rail.evaluate().isNotEmpty
+          ? tester.widget<TimelineRail>(rail).onSelect
+          : (String day) =>
+                tester.widget<DropdownButton<String>>(dropdown).onChanged!(day);
+      select(days.last);
+      await tester.pump(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('Open source'), findsWidgets);
+      select(days.first);
+      await tester.pump(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await tester.pump();
+    }
+    final view = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(view).controller!;
+    for (var i = 0; i < 3; i++) {
+      final before = scroll.offset;
+      await tester.drag(view, const Offset(0, -300));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(scroll.offset, greaterThanOrEqualTo(before - 2));
+    }
+    scroll.jumpTo(0);
+    await tester.pump(const Duration(milliseconds: 500));
     final savedKey = tester
         .widget<IconButton>(
           find
@@ -55,6 +96,11 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 1));
     await tester.pump();
     expect(find.text('Worth coming back to.'), findsOneWidget);
+    await tester.tap(find.text('List'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('Remove bookmark'), findsWidgets);
+    await tester.tap(find.text('Cards'));
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byTooltip('Unsave'), findsWidgets);
     await tester.ensureVisible(find.byKey(savedKey));
     await tester.pump(const Duration(milliseconds: 300));

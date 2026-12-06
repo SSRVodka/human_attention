@@ -15,6 +15,7 @@ class StoredFeed extends Api {
   final int count;
   final int? pageSize, itemsPerDay;
   int pulls = 0;
+  final requests = <String>[];
   List<Map<String, dynamic>> updates = [];
   final completion = Completer<Map<String, dynamic>>();
   @override
@@ -23,13 +24,28 @@ class StoredFeed extends Api {
     String method = 'GET',
     Object? body,
   }) async {
+    requests.add(path);
+    if (path.startsWith('/timeline')) {
+      return {
+        'days': itemsPerDay == null
+            ? ['2026-12-05']
+            : [
+                for (var i = 0; i < count; i += itemsPerDay!)
+                  '2026-12-${(6 - i ~/ itemsPerDay!).toString().padLeft(2, '0')}',
+              ],
+      };
+    }
     if (path == '/refresh' && method == 'POST') {
       pulls++;
       return completion.future;
     }
     if (path.startsWith('/feed')) {
+      final query = Uri.parse(path).queryParameters;
       final start =
-          int.tryParse(Uri.parse(path).queryParameters['cursor'] ?? '') ?? 0;
+          int.tryParse(query['cursor'] ?? '') ??
+          (query['start_day'] == '2026-12-05' && itemsPerDay != null
+              ? itemsPerDay!
+              : 0);
       final end = pageSize == null
           ? count
           : (start + pageSize!).clamp(0, count);
@@ -69,7 +85,97 @@ class StoredFeed extends Api {
   }
 }
 
+class SavedFeed extends StoredFeed {
+  SavedFeed() : super(0);
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, {
+    String method = 'GET',
+    Object? body,
+  }) async {
+    if (path == '/saved') {
+      return {
+        'items': [
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 'saved$i',
+              'source': 'google_news_test',
+              'source_kind': 'google_news',
+              'source_name': 'A long subscription name',
+              'title': 'Saved story $i',
+              'collection_day': i < 2 ? '2026-12-05' : '2026-11-03',
+              'saved': true,
+            },
+        ],
+      };
+    }
+    return super.request(path, method: method, body: body);
+  }
+}
+
 void main() {
+  testWidgets(
+    'timeline lists unloaded dates and navigates directly without collection',
+    (tester) async {
+      tester.view.physicalSize = const Size(1582, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      appearance.timelineVisible = true;
+      final api = StoredFeed(145, pageSize: 20, itemsPerDay: 115);
+      await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(find.text('12/05'), findsOneWidget);
+      expect(find.text('Repository 115'), findsNothing);
+      await tester.tap(find.text('12/05'));
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 115'), findsOneWidget);
+      expect(api.requests.where((p) => p.startsWith('/feed')).length, 2);
+      expect(
+        api.requests.lastWhere((p) => p.startsWith('/feed')),
+        contains('start_day=2026-12-05'),
+      );
+      await tester.tap(find.text('12/06'));
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 0'), findsOneWidget);
+      expect(api.pulls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Saved list collapses months, switches views and removes bookmarks',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      appearance.savedList = false;
+      await tester.pumpWidget(MaterialApp(home: FeedScreen(api: SavedFeed())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Saved'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('List'));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved story 0'), findsOneWidget);
+      expect(find.text('A long subscription name'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('month-2026-12')));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved story 0'), findsNothing);
+      expect(find.text('Saved story 2'), findsOneWidget);
+      await tester.tap(find.byTooltip('Remove bookmark'));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved story 2'), findsNothing);
+      expect(
+        (await SharedPreferences.getInstance()).getBool('savedList'),
+        true,
+      );
+      await tester.tap(find.text('Cards'));
+      await tester.pumpAndSettle();
+      expect(find.text('Saved story 0'), findsOneWidget);
+      expect(find.text('Saved story 2'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   for (final width in [600.0, 1582.0]) {
     testWidgets(
       'swiping through paginated day boundaries stays continuous at $width',

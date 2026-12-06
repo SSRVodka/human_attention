@@ -3,11 +3,37 @@
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from ... import config as runtime
-from .common import get, item
+from .common import get, item, preview_url
 
 BASE = "https://api.apify.com/v2"
+
+
+def preview(raw):
+    tweet = raw.get("tweet") or raw
+    media = tweet.get("media") or (
+        tweet.get("extended_entities") or tweet.get("entities") or {}
+    ).get("media", [])
+    candidates = (
+        media.get("image_links", [])
+        if isinstance(media, dict)
+        else [
+            m.get("media_url_https") or m.get("media_url")
+            for m in media
+            if isinstance(m, dict) and m.get("type") == "photo"
+        ]
+    )
+    for value in candidates:
+        if url := preview_url(value):
+            parts = urlsplit(url)
+            if parts.hostname == "pbs.twimg.com":
+                query = dict(parse_qsl(parts.query))
+                query["name"] = "small"
+                url = urlunsplit(parts._replace(query=urlencode(query)))
+            return url
+    return None
 
 
 def fetch(source, operation, config, cursor, device, h):
@@ -103,6 +129,7 @@ def fetch(source, operation, config, cursor, device, h):
                 name,
                 published.isoformat() if published else None,
                 source_name=config["name"],
+                image=preview(raw),
             )
         )
     if data and not rows and not all(raw.get("noResults") for raw in data):
