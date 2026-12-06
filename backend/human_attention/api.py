@@ -47,7 +47,7 @@ def timeline(minimum: int = Query(0, ge=0, le=100), unscored: bool = True):
     return feed.timeline(minimum, unscored)
 
 
-@app.patch("/items/{item_id}")
+@app.patch("/items/{item_id:path}")
 def feedback(item_id: str, body: Feedback):
     return feed.feedback(item_id, body)
 
@@ -104,13 +104,13 @@ def updates(since: datetime):
     return feed.updates(since)
 
 
-@app.get("/items/{item_id}/thumbnail")
+@app.get("/items/{item_id:path}/thumbnail")
 def thumbnail(item_id: str, retry: bool = False):
     body, mime, key = media.thumbnail(item_id, retry)
     return Response(body, media_type=mime, headers={"ETag": key})
 
 
-@app.get("/items/{item_id}/original")
+@app.get("/items/{item_id:path}/original")
 def original(item_id: str):
     chunks, mime, headers = media.original(item_id)
     return StreamingResponse(chunks, media_type=mime, headers=headers)
@@ -121,7 +121,7 @@ def provider_settings(kind: str, body: ProviderSettings):
     return subscriptions.provider_settings(kind, body.enabled)
 
 
-@app.post("/items/{item_id}/analysis")
+@app.post("/items/{item_id:path}/analysis")
 def analyze(item_id: str):
     from .application import evaluation
 

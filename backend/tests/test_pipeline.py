@@ -15,6 +15,42 @@ from human_attention.domain.contracts import ContentItem, FetchResult, Source
 from human_attention.api import app
 
 
+def test_item_routes_preserve_encoded_slashes(monkeypatch):
+    from human_attention.application import media
+    from urllib.parse import quote
+
+    item_id = "telegram_subscription:zaihuapd/45599"
+    seen = []
+
+    def thumbnail(value, retry):
+        seen.append(value)
+        return b"preview", "image/webp", "key"
+
+    def original(value):
+        seen.append(value)
+        return iter([b"original"]), "image/jpeg", {}
+
+    def feedback(value, body):
+        seen.append(value)
+        return {"saved": body.saved}
+
+    def analysis(value):
+        seen.append(value)
+        return {"status": "queued"}
+
+    monkeypatch.setattr(media, "thumbnail", thumbnail)
+    monkeypatch.setattr(media, "original", original)
+    monkeypatch.setattr(feed, "feedback", feedback)
+    monkeypatch.setattr(evaluation, "request", analysis)
+    client = TestClient(app)
+    path = "/items/" + quote(item_id, safe="")
+    assert client.get(path + "/thumbnail").content == b"preview"
+    assert client.get(path + "/original").content == b"original"
+    assert client.patch(path, json={"saved": True}).json() == {"saved": True}
+    assert client.post(path + "/analysis").json() == {"status": "queued"}
+    assert seen == [item_id] * 4
+
+
 def seed(count=60):
     with db.connect() as c:
         for n in range(count):
