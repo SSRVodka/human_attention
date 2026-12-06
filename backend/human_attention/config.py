@@ -70,4 +70,7 @@ def ai_module(mode):
         "model": get(prefix + "_MODEL", ""),
         "base": get(prefix + "_BASE_URL", ""),
         "credential": prefix + "_API_KEY",
+        "input_chars": max(
+            100, int(get(prefix + "_INPUT_CHARS", get("AI_INPUT_CHARS", "6000")))
+        ),
     }

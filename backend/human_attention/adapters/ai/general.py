@@ -3,7 +3,7 @@ from .tasks import credential
 from ... import config
 
 
-def chat(h, context, messages, tools=None):
+def chat(h, context, messages, tools=None, *, task="summarization"):
     payload = {
         "model": context["model"],
         "messages": messages,
@@ -13,6 +13,10 @@ def chat(h, context, messages, tools=None):
         payload["tools"] = tools
     else:
         payload["response_format"] = {"type": "json_object"}
+    options = context.get("tasks", {}).get(task, {}).get("request_options", {})
+    if {"model", "messages", "tools", "tool_choice", "stream"} & options.keys():
+        raise ValueError("Request options cannot override routing, tools, or streaming")
+    payload.update(options)
     headers = (
         {"Authorization": "Bearer " + credential(context)}
         if credential(context)

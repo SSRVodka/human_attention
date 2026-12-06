@@ -23,6 +23,8 @@ def discover_once(h):
             seeds = [
                 {
                     "title": r["data"]["title"],
+                    "url": r["data"].get("url", ""),
+                    "external": r["data"].get("external", ""),
                     "summary": r["result"].get("summary"),
                     "interests": r["config"].get("topics", ""),
                 }
@@ -47,7 +49,14 @@ def discover_once(h):
         if not definitions and not evidence:
             discovery.finish(row, messages, evidence, items=[])
             return True
-        message = chat(h, context, messages, definitions)
+        if not definitions:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": 'Search is finished. Return only a JSON object with an items array using the evidence already supplied. Exclude seed articles and their mirrors. Copy evidence URLs exactly. If there are no suitable complementary results, return {"items":[]}.',
+                }
+            )
+        message = chat(h, context, messages, definitions, task="discovery")
         calls = message.get("tool_calls", [])
         if calls and definitions:
             call = calls[0]

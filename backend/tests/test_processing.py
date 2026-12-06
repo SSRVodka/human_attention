@@ -249,7 +249,12 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     )
     calls = []
 
-    def chat(h, context, messages, definitions=None):
+    def chat(h, context, messages, definitions=None, *, task):
+        assert task == "discovery"
+        assert "url" in json.loads(messages[1]["content"])[0]
+        if not definitions:
+            assert messages[-1]["role"] == "user"
+            assert '{"items":[]}' in messages[-1]["content"]
         calls.append(definitions)
         if definitions:
             return {
@@ -551,3 +556,56 @@ def test_summary_on_historical_project_and_image(monkeypatch):
     assert {r["item"] for r in rows} == {"github:0", "wallpaper:2"}
     pipeline.finish_analysis(rows, {r["item"]: {"summary": []} for r in rows}, None)
     assert all(r["can_analyze"] for r in feed.page()["items"])
+
+
+@pytest.mark.parametrize("task", ["summarization", "discovery"])
+@pytest.mark.parametrize(
+    "options", [{}, {"thinking": {"type": "disabled"}, "temperature": 0.2}]
+)
+def test_chat_request_options_are_task_scoped(task, options):
+    import httpx
+
+    def respond(request):
+        payload = json.loads(request.content)
+        assert payload["model"] == "compatible-model"
+        assert payload["messages"] == [{"role": "user", "content": "test"}]
+        assert payload.get("thinking") == options.get("thinking")
+        assert payload.get("temperature") == options.get("temperature")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    context = {
+        "base": "https://compatible.example/v1",
+        "model": "compatible-model",
+        "credential": "UNUSED_TEST_KEY",
+        "tasks": {task: {"request_options": options}},
+    }
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        general.chat(client, context, [{"role": "user", "content": "test"}], task=task)
+        other = "discovery" if task == "summarization" else "summarization"
+        context["tasks"] = {other: {"request_options": options}}
+        options = {}
+        general.chat(client, context, [{"role": "user", "content": "test"}], task=task)
+
+
+@pytest.mark.parametrize(
+    "field", ["model", "messages", "tools", "tool_choice", "stream"]
+)
+def test_chat_options_cannot_override_application_controls(field):
+    context = {
+        "model": "model",
+        "tasks": {"summarization": {"request_options": {field: "override"}}},
+    }
+    with pytest.raises(ValueError, match="cannot override"):
+        general.chat(None, context, [])
+
+
+def test_module_input_limits_are_independent(monkeypatch):
+    from human_attention.domain.pipeline import analysis_contexts
+
+    monkeypatch.setenv("SYSTEM1_ENABLED", "true")
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("SYSTEM1_INPUT_CHARS", "1800")
+    monkeypatch.setenv("LLM_INPUT_CHARS", "4000")
+    contexts = {c["task"]: c for c in analysis_contexts(tasks.context())}
+    assert contexts["quality"]["input_chars"] == 1800
+    assert contexts["summary"]["input_chars"] == 4000
