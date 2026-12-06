@@ -10,7 +10,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_staggered_grid_view: ^0.7.0
+  flutter_staggered_grid_view:
+    git:
+      url: https://github.com/letsar/flutter_staggered_grid_view.git
+      ref: 4a05682cecca1a49c376add0e280a813986c5c7f
   material_ui: ^1.1.0
 
   shared_preferences: ^2.5.6

@@ -11,8 +11,9 @@ import 'package:human_attention/features/settings/source_preferences.dart';
 import 'package:human_attention/features/feed/timeline_rail.dart';
 
 class StoredFeed extends Api {
-  StoredFeed(this.count);
+  StoredFeed(this.count, {this.pageSize, this.itemsPerDay});
   final int count;
+  final int? pageSize, itemsPerDay;
   int pulls = 0;
   List<Map<String, dynamic>> updates = [];
   final completion = Completer<Map<String, dynamic>>();
@@ -27,26 +28,35 @@ class StoredFeed extends Api {
       return completion.future;
     }
     if (path.startsWith('/feed')) {
+      final start =
+          int.tryParse(Uri.parse(path).queryParameters['cursor'] ?? '') ?? 0;
+      final end = pageSize == null
+          ? count
+          : (start + pageSize!).clamp(0, count);
       return {
         'items': [
-          for (var i = 0; i < count; i++)
+          for (var i = start; i < end; i++)
             {
               'id': '$i',
               'source': 'github',
               'kind': 'repository',
               'title': 'Repository $i',
-              'text': 'A useful tool.',
+              'text': itemsPerDay == null
+                  ? 'A useful tool.'
+                  : 'A useful tool. ' * (1 + i % 15),
               'url': 'https://example.org/$i',
               'author': 'Author',
               'stars': 10,
               'published': '2026-12-05',
-              'collection_day': '2026-12-05',
+              'collection_day': itemsPerDay == null
+                  ? '2026-12-05'
+                  : '2026-12-${(6 - i ~/ itemsPerDay!).toString().padLeft(2, '0')}',
               'refresh_id': 'base',
               'language': 'Dart',
             },
         ],
-        'exhausted': true,
-        'cursor': 'stored',
+        'exhausted': end == count,
+        'cursor': pageSize == null ? 'stored' : '$end',
         'watermark': '2026-12-05T00:00:00Z',
       };
     }
@@ -60,6 +70,47 @@ class StoredFeed extends Api {
 }
 
 void main() {
+  for (final width in [600.0, 1582.0]) {
+    testWidgets(
+      'swiping through paginated day boundaries stays continuous at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FeedScreen(
+              api: StoredFeed(145, pageSize: 20, itemsPerDay: 115),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final feed = find.byType(CustomScrollView);
+        final scroll = tester.widget<CustomScrollView>(feed).controller!;
+        var reachedOlder = false;
+        for (var n = 0; n < 150; n++) {
+          final before = scroll.offset;
+          await tester.drag(feed, const Offset(0, -400));
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(
+            scroll.offset,
+            greaterThanOrEqualTo(before - 2),
+            reason: 'Unexpected rewind at swipe $n',
+          );
+          if (find.text('Repository 125').evaluate().isNotEmpty) {
+            reachedOlder = true;
+            break;
+          }
+        }
+        expect(reachedOlder, true);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   for (final count in [0, 2, 20]) {
     testWidgets('pull-to-refresh handles $count stored cards once', (
       tester,

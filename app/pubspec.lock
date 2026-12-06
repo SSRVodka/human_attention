@@ -123,11 +123,12 @@ packages:
   flutter_staggered_grid_view:
     dependency: "direct main"
     description:
-      name: flutter_staggered_grid_view
-      sha256: "19e7abb550c96fbfeb546b23f3ff356ee7c59a019a651f8f102a4ba9b7349395"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.7.0"
+      path: "."
+      ref: "4a05682cecca1a49c376add0e280a813986c5c7f"
+      resolved-ref: "4a05682cecca1a49c376add0e280a813986c5c7f"
+      url: "https://github.com/letsar/flutter_staggered_grid_view.git"
+    source: git
+    version: "0.8.0-dev.3"
   flutter_test:
     dependency: "direct dev"
     description: flutter

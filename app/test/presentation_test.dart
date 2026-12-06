@@ -332,6 +332,56 @@ void main() {
     expect(restored.seed, const Color(0xff123abc));
   });
 
+  testWidgets(
+    'uneven day grids scroll past their end and back without rewinding',
+    (tester) async {
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            height: 500,
+            child: CustomScrollView(
+              controller: scroll,
+              slivers: [
+                for (final day in [0, 1]) ...[
+                  SliverToBoxAdapter(child: Text('Day $day')),
+                  SliverMasonryGrid.count(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    childCount: day == 0 ? 3 : 30,
+                    itemBuilder: (_, i) => SizedBox(
+                      height: day == 0
+                          ? (i == 0 ? 1000 : 100)
+                          : 200 + (i % 4) * 50,
+                      child: Text('Card $day/$i'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+      for (var step = 0; step < 6; step++) {
+        final before = scroll.offset;
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+        await tester.pumpAndSettle();
+        expect(scroll.offset, greaterThanOrEqualTo(before));
+      }
+      expect(scroll.offset, greaterThan(1200));
+      for (var step = 0; step < 8; step++) {
+        final before = scroll.offset;
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
+        await tester.pumpAndSettle();
+        expect(scroll.offset, lessThanOrEqualTo(before));
+      }
+      expect(scroll.offset, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('waterfall uses shortest column and adapts to phone width', (
     tester,
   ) async {
