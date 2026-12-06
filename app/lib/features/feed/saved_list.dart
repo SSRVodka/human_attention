@@ -54,12 +54,6 @@ class _SavedListState extends State<SavedList> {
             controller: widget.scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(side, 24, side, 0),
-                sliver: SliverToBoxAdapter(
-                  child: SavedHeading(empty: widget.items.isEmpty),
-                ),
-              ),
               for (final month in months) ...[
                 SliverToBoxAdapter(
                   child: ListTile(

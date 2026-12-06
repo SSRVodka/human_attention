@@ -47,6 +47,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   int tab = 0, newItems = 0;
   late final Timer timer;
   Timer? updatesTimer;
+  int dayNavigation = 0;
+  bool navigatingDay = false;
   String selectedDay = 'Earlier collection';
 
   (String, double)? anchor;
@@ -71,7 +73,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     };
     WidgetsBinding.instance.addObserver(this);
     scroll.addListener(() {
-      if (scroll.position.extentAfter < 1200 &&
+      if (!navigatingDay &&
+          scroll.position.extentAfter < 1200 &&
           !busy &&
           !exhausted &&
           error == null &&
@@ -111,7 +114,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   }
 
   void trackViews() {
-    if (!active || tab != 0) return;
+    if (!active || tab != 0 || navigatingDay) return;
     final box = viewport.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final start = box.localToGlobal(Offset.zero).dy;
@@ -150,6 +153,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   Future<void> load({bool refresh = false}) async {
     if (refresh) {
+      dayNavigation++;
+      navigatingDay = false;
       anchor = null;
       dayKeys.clear();
       keys.clear();
@@ -167,6 +172,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   }
 
   Future<void> switchTab(int next) async {
+    dayNavigation++;
+    navigatingDay = false;
     setState(() {
       tab = next;
       visibleSince.clear();
@@ -294,6 +301,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                           tooltip: 'Filter quality',
                           icon: const Icon(Icons.filter_list),
                           onSelected: (v) {
+                            dayNavigation++;
+                            navigatingDay = false;
                             anchor = null;
                             if (scroll.hasClients) scroll.jumpTo(0);
                             controller.filter(
@@ -363,6 +372,19 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                           )
                         : Column(
                             children: [
+                              if (tab == 1)
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    wide ? 48 : 24,
+                                    24,
+                                    wide ? 48 : 24,
+                                    0,
+                                  ),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: SavedHeading(empty: saved.isEmpty),
+                                  ),
+                                ),
                               if (tab == 1)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
@@ -496,12 +518,22 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                 (candidate.size.height + 16) /
                 columns;
       } else {
-        delta = top - savedAnchor.$2;
+        final viewportBox =
+            viewport.currentContext?.findRenderObject() as RenderBox?;
+        final viewportTop = viewportBox?.localToGlobal(Offset.zero).dy ?? 0;
+        // A wider card can become shorter; keep part of the anchor visible.
+        final desired = math.max(
+          savedAnchor.$2,
+          viewportTop - box!.size.height + 32,
+        );
+        delta = top - desired;
       }
       scroll.jumpTo(
         (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
       );
-      if (top == null) restoreAnchor(savedAnchor, attempt + 1);
+      if (attempt < 12 && (top == null || delta.abs() > .5)) {
+        restoreAnchor(savedAnchor, attempt + 1);
+      }
     });
   }
 
@@ -516,17 +548,41 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   }
 
   Future<void> jumpToDay(String day) async {
-    final context = dayKeys[day]?.currentContext;
-    if (context != null) {
-      Scrollable.ensureVisible(
-        context,
-        duration: const Duration(milliseconds: 250),
-      );
-    } else {
-      controller.startDay = day == 'Earlier collection' ? 'earlier' : day;
-      selectedDay = day;
-      newItems = 0;
-      await load(refresh: true);
+    final request = ++dayNavigation;
+    navigatingDay = true;
+    anchor = null;
+    setState(() => selectedDay = day);
+    bool current() => mounted && request == dayNavigation && tab == 0;
+    try {
+      while (current() &&
+          !items.any((r) => (r.collectionDay ?? 'Earlier collection') == day) &&
+          !exhausted) {
+        await controller.load();
+        if (error != null) {
+          if (current()) message('Could not load this date. Try again.');
+          return;
+        }
+      }
+      // Masonry slivers refine their height estimates as the destination mounts.
+      // Correct against the actual day heading without replacing the feed.
+      for (var attempt = 0; current() && attempt < 6; attempt++) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+        final target = dayKeys[day]?.currentContext;
+        if (target == null || !target.mounted) return;
+        await Scrollable.ensureVisible(target);
+        if (!current()) return;
+        if (scroll.position.extentAfter < 1 && !exhausted) {
+          await controller.load();
+          if (error != null) return;
+        }
+      }
+    } finally {
+      if (current()) {
+        navigatingDay = false;
+        anchor = null;
+        setState(() => selectedDay = day);
+      }
     }
   }
 
@@ -628,36 +684,33 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                 250,
                               ),
                               slivers: [
-                                SliverPadding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    side,
-                                    24,
-                                    side,
-                                    0,
-                                  ),
-                                  sliver: SliverToBoxAdapter(
-                                    child: tab == 1
-                                        ? SavedHeading(empty: saved.isEmpty)
-                                        : Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'Discover',
-                                                style: const TextStyle(
-                                                  fontSize: 30,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: -1,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 8),
-                                              Text(
-                                                'Updates from your sources.',
-                                              ),
-                                            ],
+                                if (tab == 0)
+                                  SliverPadding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      side,
+                                      24,
+                                      side,
+                                      0,
+                                    ),
+                                    sliver: SliverToBoxAdapter(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Discover',
+                                            style: const TextStyle(
+                                              fontSize: 30,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: -1,
+                                            ),
                                           ),
+                                          const SizedBox(height: 8),
+                                          Text('Updates from your sources.'),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                ),
                                 for (final day in days) ...[
                                   SliverPadding(
                                     padding: EdgeInsets.symmetric(

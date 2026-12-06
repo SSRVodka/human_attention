@@ -12,7 +12,8 @@ class FeedController extends ChangeNotifier {
   final Repository repository;
   List<FeedItem> items = [], saved = [];
   List<String> days = [];
-  String? startDay, timelineError;
+  String? timelineError;
+  Future<void>? _loading;
   int _indexGeneration = 0;
   String? cursor, watermark, error, refreshId;
   bool busy = false, exhausted = false, refreshing = false, checking = false;
@@ -59,8 +60,12 @@ class FeedController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> load({bool refresh = false}) async {
-    if (busy && !refresh) return;
+  Future<void> load({bool refresh = false}) {
+    if (busy && !refresh) return _loading ?? Future.value();
+    return _loading = _load(refresh: refresh);
+  }
+
+  Future<void> _load({bool refresh = false}) async {
     if (refresh) {
       _generation++;
       cursor = null;
@@ -74,10 +79,8 @@ class FeedController extends ChangeNotifier {
     error = null;
     changed();
     try {
-      final page =
-          cursor == null &&
-              (startDay != null || minimumQuality != 0 || !includeUnscored)
-          ? await repository.pageFrom(startDay, minimumQuality, includeUnscored)
+      final page = cursor == null && (minimumQuality != 0 || !includeUnscored)
+          ? await repository.pageFrom(null, minimumQuality, includeUnscored)
           : await repository.page(cursor);
       if (_disposed || current != _generation) return;
       final known = items.map((r) => r.id).toSet();
@@ -128,16 +131,7 @@ class FeedController extends ChangeNotifier {
     try {
       final page = await repository.updates(watermark!);
       if (_disposed || current != _generation) return;
-      final scoped = page.items
-          .where(
-            (r) =>
-                startDay == null ||
-                r.collectionDay == null ||
-                (startDay != 'earlier' &&
-                    r.collectionDay!.compareTo(startDay!) <= 0),
-          )
-          .toList();
-      final added = mixNewCards(scoped, items);
+      final added = mixNewCards(page.items, items);
       if (page.items.isNotEmpty || days.isEmpty || timelineError != null) {
         loadTimeline();
       }

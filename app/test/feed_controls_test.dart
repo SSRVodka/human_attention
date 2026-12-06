@@ -116,7 +116,7 @@ class SavedFeed extends StoredFeed {
 
 void main() {
   testWidgets(
-    'timeline lists unloaded dates and navigates directly without collection',
+    'timeline scrolls to unloaded dates and preserves newer content above',
     (tester) async {
       tester.view.physicalSize = const Size(1582, 900);
       tester.view.devicePixelRatio = 1;
@@ -131,11 +131,22 @@ void main() {
       await tester.tap(find.text('12/05'));
       await tester.pumpAndSettle();
       expect(find.text('Repository 115'), findsOneWidget);
-      expect(api.requests.where((p) => p.startsWith('/feed')).length, 2);
       expect(
-        api.requests.lastWhere((p) => p.startsWith('/feed')),
-        contains('start_day=2026-12-05'),
+        api.requests.where((p) => p.startsWith('/feed')).length,
+        greaterThanOrEqualTo(6),
       );
+      expect(api.requests.any((p) => p.contains('start_day=')), false);
+      final view = find.byType(CustomScrollView);
+      expect(
+        tester.getRect(find.text('Collected 2026-12-05')).top,
+        closeTo(tester.getRect(view).top, 1),
+      );
+      tester.widget<CustomScrollView>(view).controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 0'), findsOneWidget);
+      await tester.tap(find.text('12/05'));
+      await tester.pumpAndSettle();
+      expect(find.text('Repository 115'), findsOneWidget);
       await tester.tap(find.text('12/06'));
       await tester.pumpAndSettle();
       expect(find.text('Repository 0'), findsOneWidget);
@@ -191,6 +202,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Saved'));
       await tester.pumpAndSettle();
+      final initialHeading = tester.getRect(find.byType(SavedHeading));
+      final initialSelector = tester.getRect(
+        find.byType(SegmentedButton<bool>),
+      );
       for (final list in [true, false]) {
         if (!list) {
           await tester.tap(find.text('Cards'));
@@ -212,14 +227,23 @@ void main() {
           greaterThanOrEqualTo(width > 800 ? 48 : 20),
         );
         expect(width - rect.right, greaterThanOrEqualTo(width > 800 ? 48 : 20));
+        expect(rect, initialHeading);
+        expect(
+          tester.getRect(find.byType(SegmentedButton<bool>)),
+          initialSelector,
+        );
+        expect(rect.bottom, lessThan(initialSelector.top));
+        expect(
+          find.ancestor(of: heading, matching: find.byType(CustomScrollView)),
+          findsNothing,
+        );
         if (list) {
-          expect(rect.width, lessThanOrEqualTo(960));
-          expect(rect.left - railRight, closeTo(width - rect.right, .1));
-          expect(
-            tester.getRect(find.byKey(const ValueKey('saved-saved0'))).left,
-            rect.left,
+          final entry = tester.getRect(
+            find.byKey(const ValueKey('saved-saved0')),
           );
-        } else {
+          expect(entry.width, lessThanOrEqualTo(960));
+          expect(entry.left - railRight, closeTo(width - entry.right, .1));
+        } else if (width > 800) {
           expect(
             tester.getRect(find.text('Collected 2026-12-05')).left,
             rect.left,
@@ -471,7 +495,11 @@ void main() {
     tester.view.physicalSize = const Size(1000, 1000);
     await tester.pumpAndSettle();
     expect(find.byKey(key), findsOneWidget);
-    expect(tester.getTopLeft(find.byKey(key)).dy, closeTo(before, 2));
+    final restored = tester.getRect(find.byKey(key));
+    final resizedTop = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final minimumTop = resizedTop - restored.height + 32;
+    expect(restored.top, closeTo(before < minimumTop ? minimumTop : before, 2));
+    expect(restored.bottom, greaterThan(resizedTop));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
