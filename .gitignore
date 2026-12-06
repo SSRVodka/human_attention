@@ -6,3 +6,6 @@ __pycache__/
 *.log
 artifacts/
 server.local.toml
+/docs/stage*/
+/AGENTS.md
+/DESIGN.md

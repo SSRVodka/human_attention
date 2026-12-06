@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!human_attention/
+!human_attention/**
+**/__pycache__/
+**/*.pyc

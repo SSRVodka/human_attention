@@ -1,0 +1,63 @@
+# First copy backend/server.example.toml to backend/server.local.toml and configure it.
+# Set POSTGRES_PASSWORD in the shell or a root .env file, then:
+# docker compose up -d --build
+# API_BIND defaults to loopback; set it to a LAN address for other devices.
+x-backend: &backend
+  build: ./backend
+  image: human-attention-backend:local
+  restart: unless-stopped
+  init: true
+  user: "${BACKEND_UID:-1000}:${BACKEND_GID:-1000}"
+  environment:
+    DATABASE_URL: postgresql://attention@db:5432/attention
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or .env}
+    HUMAN_ATTENTION_CONFIG: /app/server.local.toml
+  volumes:
+    - type: bind
+      source: ${BACKEND_CONFIG:-./backend/server.local.toml}
+      target: /app/server.local.toml
+      read_only: true
+      bind:
+        create_host_path: false
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: attention
+      POSTGRES_USER: attention
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attention -d attention"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *backend
+    command: ["python", "-m", "uvicorn", "human_attention.api:app", "--host", "0.0.0.0", "--port", "8787"]
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/status', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  collection:
+    <<: *backend
+    command: ["python", "-m", "human_attention.worker", "--role", "collection"]
+
+  ai:
+    <<: *backend
+    command: ["python", "-m", "human_attention.worker", "--role", "ai"]
+
+volumes:
+  postgres-data:
