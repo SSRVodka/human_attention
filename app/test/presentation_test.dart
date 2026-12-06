@@ -147,6 +147,96 @@ void main() {
     },
   );
 
+  test('staggered source batches interleave within a refresh and preserve existing order', () {
+    FeedItem card(String id, String source, String refresh) =>
+        FeedItem.fromJson({
+          'id': id,
+          'source': source,
+          'refresh_id': refresh,
+          'collection_day': '2026-12-06',
+        });
+    final earlier = card('earlier', 'a', 'old-refresh');
+    final existing = [
+      for (var n = 0; n < 4; n++) card('a$n', 'a', 'current'),
+      earlier,
+    ];
+    final arrivals = [for (var n = 0; n < 4; n++) card('b$n', 'b', 'current')];
+    final mixed = mergeArrivals(
+      mixNewCards(arrivals, existing, random: Random(2)),
+      existing,
+    );
+    expect(mixed.take(8).map((r) => r.source), [
+      'b',
+      'a',
+      'b',
+      'a',
+      'b',
+      'a',
+      'b',
+      'a',
+    ]);
+    expect(
+      mixed.where((r) => r.source == 'a').map((r) => r.id),
+      existing.map((r) => r.id),
+    );
+    expect(mixed.last, earlier);
+    expect(mergeArrivals(mixNewCards(arrivals, mixed), mixed), mixed);
+    final next = card('next', 'c', 'next-refresh');
+    expect(mergeArrivals([next], mixed).first, next);
+  });
+
+  testWidgets('news source and AI summaries expand and collapse', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    for (final analyzed in [false, true]) {
+      final text = (analyzed ? 'AI summary. ' : 'Source summary. ') * 100;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 360,
+                child: ContentCard(
+                  key: ValueKey(analyzed),
+                  row: FeedItem.fromJson({
+                    'id': 'news',
+                    'source': 'rss',
+                    'category': 'news',
+                    'text': analyzed ? 'Original' : text,
+                    if (analyzed)
+                      'evaluation': {
+                        'quality': 80,
+                        'summary': [text],
+                      },
+                  }),
+                  thumbnail: '',
+                  scroll: scroll,
+                  viewport: GlobalKey(),
+                  downloading: false,
+                  onOpen: () {},
+                  onDownload: () {},
+                  onFeedback: (_, _) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.widget<Text>(find.text(text)).maxLines, 5);
+      await tester.tap(find.text('Expand summary'));
+      await tester.pump();
+      expect(tester.widget<Text>(find.text(text)).maxLines, isNull);
+      await tester.tapAt(
+        tester.getTopLeft(find.text(text)) + const Offset(20, 20),
+      );
+      await tester.pump();
+      expect(tester.widget<Text>(find.text(text)).maxLines, 5);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   test('appearance survives a new controller and resets locally', () async {
     SharedPreferences.setMockInitialValues({});
     final first = Appearance();

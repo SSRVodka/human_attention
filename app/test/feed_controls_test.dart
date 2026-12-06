@@ -41,6 +41,7 @@ class StoredFeed extends Api {
               'stars': 10,
               'published': '2026-12-05',
               'collection_day': '2026-12-05',
+              'refresh_id': 'base',
               'language': 'Dart',
             },
         ],
@@ -176,46 +177,53 @@ void main() {
     },
   );
 
-  testWidgets('new daily cards preserve the current reading position', (
-    tester,
-  ) async {
-    final api = StoredFeed(100);
-    await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
-    await tester.pumpAndSettle();
-    final scroll = tester
-        .widget<CustomScrollView>(find.byType(CustomScrollView))
-        .controller!;
-    scroll.jumpTo(3000);
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(milliseconds: 500));
-    final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
-    final cards =
-        find
-            .byType(Card)
-            .evaluate()
-            .where(
-              (e) => tester.getBottomLeft(find.byWidget(e.widget)).dy > top,
-            )
-            .toList()
-          ..sort(
-            (a, b) => tester
-                .getTopLeft(find.byWidget(a.widget))
-                .dy
-                .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
-          );
-    final key = cards.first.widget.key!;
-    final before = tester.getTopLeft(find.byKey(key)).dy;
-    final rows = (await api.request('/feed'))['items'] as List;
-    api.updates = [
-      for (var i = 0; i < 10; i++)
-        {...rows[i] as Map<String, dynamic>, 'id': 'new-$i'},
-    ];
-    await tester.pump(const Duration(seconds: 10));
-    await tester.pumpAndSettle();
-    expect(find.byKey(key), findsOneWidget);
-    expect(tester.getTopLeft(find.byKey(key)).dy, closeTo(before, 2));
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  for (final staggered in [false, true]) {
+    testWidgets('new cards preserve reading position (staggered: $staggered)', (
+      tester,
+    ) async {
+      final api = StoredFeed(100);
+      await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      scroll.jumpTo(3000);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      final top = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+      final cards =
+          find
+              .byType(Card)
+              .evaluate()
+              .where(
+                (e) => tester.getBottomLeft(find.byWidget(e.widget)).dy > top,
+              )
+              .toList()
+            ..sort(
+              (a, b) => tester
+                  .getTopLeft(find.byWidget(a.widget))
+                  .dy
+                  .compareTo(tester.getTopLeft(find.byWidget(b.widget)).dy),
+            );
+      final key = cards.first.widget.key!;
+      final before = tester.getTopLeft(find.byKey(key)).dy;
+      final rows = (await api.request('/feed'))['items'] as List;
+      api.updates = [
+        for (var i = 0; i < 10; i++)
+          {
+            ...rows[i] as Map<String, dynamic>,
+            'id': 'new-$i',
+            'source': 'new-source',
+            'refresh_id': staggered ? 'base' : 'next',
+          },
+      ];
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.byKey(key), findsOneWidget);
+      expect(tester.getTopLeft(find.byKey(key)).dy, closeTo(before, 2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('resizing preserves a virtualized reading anchor', (
     tester,

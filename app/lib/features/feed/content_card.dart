@@ -35,6 +35,7 @@ class ContentCard extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final image = row.kind == 'image';
     final repo = row.kind == 'repository';
+    final literature = row.category == 'literature' || row.source == 'arxiv';
     final dark = Theme.of(context).brightness == Brightness.dark;
     final accent = image
         ? (dark ? const Color(0xff98d5b5) : const Color(0xff3c745b))
@@ -128,28 +129,30 @@ class ContentCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (row.text.isNotEmpty)
+                if (row.text.isNotEmpty || row.summary.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: row.category == 'literature' || row.source == 'arxiv'
-                        ? ExpandableAbstract(text: row.text)
-                        : Text(
-                            row.summary.isNotEmpty ? row.summary : row.text,
-                            maxLines: row.summary.isNotEmpty ? null : 4,
-                            overflow: row.summary.isNotEmpty
-                                ? null
-                                : TextOverflow.ellipsis,
+                    child: repo || image
+                        ? Text(
+                            row.text,
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: colors.onSurfaceVariant,
                               height: 1.6,
                               fontSize: 14,
                             ),
+                          )
+                        : ExpandableAbstract(
+                            text: literature || row.summary.isEmpty
+                                ? row.text
+                                : row.summary,
+                            label: literature ? 'abstract' : 'summary',
                           ),
                   ),
-                if ((row.category == 'literature' || row.source == 'arxiv') &&
-                    row.summary.isNotEmpty) ...[
+                if (literature && row.summary.isNotEmpty) ...[
                   const Divider(),
-                  Text(row.summary, style: const TextStyle(height: 1.5)),
+                  ExpandableAbstract(text: row.summary, label: 'summary'),
                 ],
                 Padding(
                   padding: const EdgeInsets.only(top: 13),
@@ -277,8 +280,12 @@ class ContentCard extends StatelessWidget {
 }
 
 class ExpandableAbstract extends StatefulWidget {
-  const ExpandableAbstract({super.key, required this.text});
-  final String text;
+  const ExpandableAbstract({
+    super.key,
+    required this.text,
+    this.label = 'abstract',
+  });
+  final String text, label;
   @override
   State<ExpandableAbstract> createState() => _ExpandableAbstractState();
 }
@@ -302,7 +309,7 @@ class _ExpandableAbstractState extends State<ExpandableAbstract> {
           ),
         ),
         Text(
-          expanded ? 'Collapse abstract' : 'Expand abstract',
+          expanded ? 'Collapse ${widget.label}' : 'Expand ${widget.label}',
           style: const TextStyle(fontSize: 11),
         ),
       ],

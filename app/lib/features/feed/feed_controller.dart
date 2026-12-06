@@ -131,7 +131,7 @@ class FeedController extends ChangeNotifier {
       for (var i = 0; i < saved.length; i++) {
         saved[i] = incoming[saved[i].id] ?? saved[i];
       }
-      items.insertAll(0, added);
+      items = mergeArrivals(added, items);
       changed();
       afterPrepend?.call();
     } catch (_) {

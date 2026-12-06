@@ -11,6 +11,7 @@ class FeedItem {
       sourceName = json['source_name'] as String?,
       published = json['published'] as String?,
       collectionDay = json['collection_day'] as String?,
+      refreshId = json['refresh_id'] as String?,
       original = json['original'] as String?,
       width = (json['width'] as num?)?.toDouble() ?? 16,
       height = (json['height'] as num?)?.toDouble() ?? 9,
@@ -34,7 +35,7 @@ class FeedItem {
   final String language;
   final String? sourceName;
   final String? published;
-  final String? collectionDay;
+  final String? collectionDay, refreshId;
   final String? original;
   final double width;
   final double height;

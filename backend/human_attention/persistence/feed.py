@@ -74,7 +74,7 @@ def page(cursor, model, exclusions):
             raise ApplicationError(400, "Cursor is ahead of this session")
         rows = c.execute(
             """WITH candidates AS (SELECT i.*,a.result,a.state analysis_state,rt.score rating,
-              q.kind trigger,pr.context->>'mode' mode,s.kind source_kind,
+              q.request refresh_id,q.kind trigger,pr.context->>'mode' mode,s.kind source_kind,
               row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY
                 CASE WHEN s.kind IN ('arxiv','github') THEN i.published END DESC NULLS LAST, md5(i.id || %s)) rank
               FROM items i JOIN sources s ON s.id=i.source
@@ -152,13 +152,14 @@ def card(row):
         and category(row.get("source_kind", row["source"])) in ("news", "literature"),
         "collection_day": str(row["collection_day"]) if row["collection_day"] else None,
         "batch": row["batch"],
+        "refresh_id": row.get("refresh_id"),
         "viewed": row["seen"] is not None,
     }
 
 
 def annotations(c, ids=None, since=None, saved=False, exclusions=([], "(?!)")):
     rows = c.execute(
-        """SELECT i.*,a.result,a.state analysis_state,rt.score rating,q.kind trigger,
+        """SELECT i.*,a.result,a.state analysis_state,rt.score rating,q.request refresh_id,q.kind trigger,
           pr.context->>'mode' mode,s.kind source_kind FROM items i JOIN sources s ON s.id=i.source
           LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
           LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
