@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -147,3 +147,10 @@ class ProviderSettings(BaseModel):
 class Refresh(BaseModel):
     request_id: UUID
     source: str | None = None
+
+
+class CollectionSettings(BaseModel):
+    revision: int = Field(ge=1)
+    daily_limit: int = Field(ge=0, le=100000)
+    manual_batch: int = Field(ge=0, le=100000)
+    weights: dict[str, Annotated[int, Field(ge=1, le=1000)]] = Field(default_factory=dict)

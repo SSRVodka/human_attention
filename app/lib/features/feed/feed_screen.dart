@@ -16,6 +16,7 @@ import 'feed_controller.dart';
 import 'content_card.dart';
 import 'timeline_rail.dart';
 import 'saved_list.dart';
+import 'status_badge.dart';
 
 class FeedScreen extends StatefulWidget {
   const FeedScreen({super.key, this.api});
@@ -258,6 +259,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                         const Expanded(
                           child: Text(
                             'human attention',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w700,
@@ -265,24 +268,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            controller.phase != 'idle'
-                                ? controller.phase
-                                : status?.ai == null || status?.ai == 'off'
-                                ? 'AI off'
-                                : 'AI on',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ),
+                        StatusBadge(ai: status?.ai, phase: controller.phase),
                         if (tab == 0 &&
                             MediaQuery.sizeOf(context).width >= 1100)
                           IconButton(

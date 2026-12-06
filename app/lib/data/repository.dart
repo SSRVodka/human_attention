@@ -84,6 +84,10 @@ class Repository {
     );
   }
 
+  Future<void> saveBudget(String kind, Map<String, dynamic> body) async {
+    await api.request('/collection-settings/$kind', method: 'PUT', body: body);
+  }
+
   Future<void> setProvider(String kind, bool enabled) async {
     await api.request(
       '/providers/$kind',

@@ -4,9 +4,11 @@
 DATABASE_URL = "postgresql://attention:attention-local@localhost:55432/attention"
 COLLECTION_TIMEZONE = "Asia/Shanghai"
 COLLECTION_TIMES = "09:00,18:00"
-SCHEDULED_SOURCE_BATCH = 20
-MANUAL_SOURCE_BATCH = 10
-# Optional provider-specific limits, e.g. SCHEDULED_SOURCE_BATCH_TELEGRAM = 20
+# Initial values only. Client Settings stores effective limits/weights in PostgreSQL.
+# Changing these after initialization does not overwrite saved settings.
+INITIAL_DAILY_PROVIDER_LIMIT = 100
+INITIAL_MANUAL_PROVIDER_BATCH = 10
+INITIAL_SUBSCRIPTION_WEIGHT = 1
 AI_PROVIDER = "off"
 AI_MODEL = ""
 AI_BASE_URL = ""

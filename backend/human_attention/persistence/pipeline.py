@@ -8,6 +8,11 @@ from ..domain.contracts import ApplicationError
 
 
 def advance(c):
+    from .. import config
+    from ..domain.pipeline import local_day
+    from . import budgets
+
+    budgets.redistribute(c, local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai")))
     c.execute("""UPDATE collection_runs r SET state='expired',lease=NULL FROM pipeline_runs p
       WHERE r.request=p.request AND p.deadline<=now() AND r.state='pending'""")
     c.execute("""UPDATE analysis_jobs SET state='failed',error='Analysis deadline exceeded',lease=NULL,

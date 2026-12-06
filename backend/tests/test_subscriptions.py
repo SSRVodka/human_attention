@@ -48,7 +48,8 @@ def test_rss_atom_optional_configuration_staging_and_conditional_fetch(monkeypat
     assert client.put("/subscriptions/" + source, json=config).status_code == 200
     assert client.post("/subscriptions", json=config).status_code == 409
     assert not collection.collect_once(None)  # Settings never fetch.
-    monkeypatch.setenv("MANUAL_SOURCE_BATCH_RSS", "2")
+    with db.connect() as c:
+        c.execute("UPDATE provider_budgets SET manual_batch=2 WHERE kind='rss'")
     calls = []
 
     def respond(request):
@@ -217,7 +218,9 @@ def test_publication_waits_for_staggered_sources_and_daily_limits(monkeypatch):
     for name in ("A", "B"):
         subscribe(client, name, f"https://{name.lower()}.example/feed")
     rss_only()
-    monkeypatch.setenv("SCHEDULED_SOURCE_BATCH_RSS", "3")
+    with db.connect() as c:
+        c.execute("UPDATE provider_budgets SET daily_limit=12 WHERE kind='rss'")
+    monkeypatch.setenv("COLLECTION_TIMES", "08:00,18:00")
 
     def fetch(source, cursor, h):
         return FetchResult(
@@ -239,12 +242,12 @@ def test_publication_waits_for_staggered_sources_and_daily_limits(monkeypatch):
 
     monkeypatch.setattr(sources, "fetch", fetch)
     stamp = datetime.now(timezone.utc)
-    collection.authorize("morning", "scheduled", collection.today())
+    collection.authorize("morning", "scheduled", collection.today(), slot="08:00")
     assert collection.collect_once(None)
     assert len(feed.updates(stamp)["items"]) == 3 and len(feed.page()["items"]) == 3
     drain(None)
     assert len(feed.updates(stamp)["items"]) == 6
-    collection.authorize("evening", "scheduled", collection.today())
+    collection.authorize("evening", "scheduled", collection.today(), slot="18:00")
     drain(None)
     assert all(r["collected"] == 3 for r in collection.results("evening")["sources"])
 

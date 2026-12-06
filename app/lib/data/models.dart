@@ -117,6 +117,9 @@ class ServerStatus {
     : sources = (json['sources'] as List? ?? [])
           .map((r) => SourceEntry.fromJson(Map<String, dynamic>.from(r)))
           .toList(),
+      budgets = (json['collection']?['providers'] as List? ?? [])
+          .map((r) => CollectionBudget.fromJson(Map<String, dynamic>.from(r)))
+          .toList(),
       providers = (json['providers'] as List? ?? [])
           .map((r) => ProviderEntry.fromJson(Map<String, dynamic>.from(r)))
           .toList(),
@@ -129,6 +132,7 @@ class ServerStatus {
       times = (json['collection']?['times'] as List? ?? []).cast<String>();
   final List<SourceEntry> sources;
   final List<ProviderEntry> providers;
+  final List<CollectionBudget> budgets;
   final Map<String, dynamic> subscriptionOptions;
   final String ai, timezone;
   final int pending;
@@ -149,4 +153,30 @@ class RefreshResult {
   final bool done, accepted;
   final String phase;
   final String summary;
+}
+
+class CollectionBudget {
+  CollectionBudget.fromJson(Map<String, dynamic> json)
+    : kind = json['kind'],
+      revision = json['revision'],
+      dailyLimit = json['daily_limit'],
+      manualBatch = json['manual_batch'],
+      scheduledUsed = json['scheduled_used'],
+      subscriptions = (json['subscriptions'] as List)
+          .map((s) => BudgetSubscription.fromJson(Map<String, dynamic>.from(s)))
+          .toList();
+  final String kind;
+  final int revision, dailyLimit, manualBatch, scheduledUsed;
+  final List<BudgetSubscription> subscriptions;
+}
+
+class BudgetSubscription {
+  BudgetSubscription.fromJson(Map<String, dynamic> json)
+    : id = json['id'],
+      name = json['name'],
+      weight = json['weight'],
+      enabled = json['enabled'];
+  final String id, name;
+  final int weight;
+  final bool enabled;
 }

@@ -22,7 +22,11 @@ class Api {
     final text = await utf8.decoder.bind(response).join();
     if (response.statusCode >= 400) {
       throw HttpException(
-        'Request failed (${response.statusCode}). ${response.statusCode == 410 ? 'Refresh your feed.' : 'Try again.'}',
+        'Request failed (${response.statusCode}). ${response.statusCode == 409
+            ? 'Settings changed. Reload and review the latest values.'
+            : response.statusCode == 410
+            ? 'Refresh your feed.'
+            : 'Try again.'}',
       );
     }
     return jsonDecode(text) as Map<String, dynamic>;

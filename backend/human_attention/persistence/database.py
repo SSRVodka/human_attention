@@ -40,6 +40,9 @@ def initialize():
                 "INSERT INTO sources(id,kind,config) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
                 (source, source, Jsonb(config)),
             )
+        from . import budgets
+
+        budgets.initialize(c)
         from ..domain.providers import NAMES
         from .subscriptions import synchronize
 

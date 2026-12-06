@@ -53,3 +53,12 @@ CREATE TABLE IF NOT EXISTS ratings (
  item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
  score int NOT NULL CHECK(score BETWEEN 1 AND 5),
  changed timestamptz NOT NULL DEFAULT clock_timestamp());
+
+CREATE TABLE IF NOT EXISTS provider_budgets (
+ kind text PRIMARY KEY, daily_limit int NOT NULL CHECK(daily_limit>=0),
+ manual_batch int NOT NULL CHECK(manual_batch>=0), default_weight int NOT NULL CHECK(default_weight>0),
+ weights jsonb NOT NULL DEFAULT '{}', revision int NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS collection_allocations (
+ request text REFERENCES collection_requests(request) ON DELETE CASCADE,
+ provider text NOT NULL, budget int NOT NULL, weights jsonb NOT NULL, prior jsonb NOT NULL,
+ PRIMARY KEY(request,provider));

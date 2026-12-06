@@ -12,6 +12,7 @@ from .domain.contracts import (
     Settings,
     Subscription,
     ProviderSettings,
+    CollectionSettings,
 )
 from .persistence import database
 from .application import collection, feed, media, subscriptions
@@ -139,3 +140,8 @@ def export_ratings():
         ),
         media_type="application/x-ndjson",
     )
+
+
+@app.put("/collection-settings/{kind}")
+def collection_settings(kind: str, body: CollectionSettings):
+    return subscriptions.collection_settings(kind, body)

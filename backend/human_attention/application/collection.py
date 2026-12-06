@@ -20,8 +20,6 @@ def config():
     return {
         "timezone": runtime.get("COLLECTION_TIMEZONE", "Asia/Shanghai"),
         "times": times,
-        "daily_limit": int(runtime.get("SCHEDULED_SOURCE_BATCH", "20")),
-        "manual_batch": int(runtime.get("MANUAL_SOURCE_BATCH", "10")),
     }
 
 
@@ -33,26 +31,15 @@ def today(now=None):
     )
 
 
-def authorize(request, kind, day, source=None):
+def authorize(request, kind, day, source=None, slot=None):
     settings = config()
-    name = "SCHEDULED_SOURCE_BATCH" if kind == "scheduled" else "MANUAL_SOURCE_BATCH"
-    default = settings["daily_limit" if kind == "scheduled" else "manual_batch"]
-    budgets = {
-        s["id"]: max(
-            0,
-            int(
-                runtime.get(
-                    f"{name}_{s['id'].upper()}",
-                    runtime.get(f"{name}_{s['kind'].upper()}", str(default)),
-                )
-            ),
-        )
-        for s in store.enabled_sources()
-        if source is None or s["id"] == source
-    }
+    times = settings["times"]
+    if slot is None:
+        slot = datetime.now(ZoneInfo(settings["timezone"])).strftime("%H:%M")
+    fraction = (sum(t <= slot for t in times), len(times)) if times else (1, 1)
     from ..adapters.ai.tasks import context
 
-    return store.authorize(request, kind, day, budgets, context())
+    return store.authorize(request, kind, day, fraction, context(), source)
 
 
 def schedule(previous, now):
@@ -66,7 +53,8 @@ def schedule(previous, now):
         local = minute.astimezone(zone)
         if local.strftime("%H:%M") in settings["times"]:
             authorize(
-                f"scheduled:{local.date()}:{local:%H:%M}", "scheduled", local.date()
+                f"scheduled:{local.date()}:{local:%H:%M}", "scheduled", local.date(),
+                slot=local.strftime("%H:%M")
             )
         minute += timedelta(minutes=1)
 

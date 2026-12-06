@@ -299,7 +299,8 @@ def test_daily_budget_manual_overflow_restart_and_concurrency(monkeypatch):
 
 
 def test_duplicates_bounded_and_expired_work(monkeypatch):
-    monkeypatch.setenv("SCHEDULED_SOURCE_BATCH", "100")
+    with db.connect() as c:
+        c.execute("UPDATE provider_budgets SET daily_limit=100")
     only_github()
     monkeypatch.setattr(
         sources,

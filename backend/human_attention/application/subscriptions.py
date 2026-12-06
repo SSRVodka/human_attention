@@ -11,6 +11,9 @@ from . import collection
 def status():
     result = store.status(ai.identity())
     result["collection"] = collection.config()
+    from ..persistence import budgets
+
+    result["collection"]["providers"] = budgets.list_settings(collection.today())
     from ..persistence.pipeline import activity
 
     result["activity"] = activity()
@@ -150,3 +153,9 @@ def remove(source):
 
 def provider_settings(kind, enabled):
     return store.set_provider(kind, enabled)
+
+
+def collection_settings(kind, body):
+    from ..persistence import budgets
+
+    return budgets.save(kind, body)

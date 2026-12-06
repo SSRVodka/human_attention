@@ -9,10 +9,14 @@ def database(monkeypatch):
         "postgresql://attention:attention-local@localhost:55432/attention_test",
     )
     monkeypatch.setenv("AI_PROVIDER", "off")
+    monkeypatch.setenv("INITIAL_DAILY_PROVIDER_LIMIT", "20")
+    monkeypatch.setenv("INITIAL_MANUAL_PROVIDER_BATCH", "10")
+    monkeypatch.setenv("COLLECTION_TIMES", "")
     db.initialize()
     with db.connect() as c:
         c.execute("TRUNCATE sources CASCADE")
         c.execute("TRUNCATE providers")
+        c.execute("TRUNCATE provider_budgets")
         c.execute("TRUNCATE sessions CASCADE")
         c.execute("TRUNCATE collection_requests CASCADE")
         c.execute("TRUNCATE thumbnail_cache")

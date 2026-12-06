@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
 import 'appearance.dart';
+import 'collection_preferences.dart';
 import 'source_preferences.dart';
 import 'subscription_preferences.dart';
 import 'settings_controller.dart';
@@ -91,6 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ],
                           ),
+                          budgetButton(provider.kind),
                           if (provider.setup != null) Text(provider.setup!),
                           if (!provider.enabled && provider.ready)
                             const Text(
@@ -163,6 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
+              if (!source.subscription) budgetButton(source.kind),
               if (source.subscription)
                 Text(
                   config['url'] == ''
@@ -225,6 +228,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget budgetButton(String kind) {
+    final budget = status?.budgets.where((b) => b.kind == kind).firstOrNull;
+    if (budget == null) return const SizedBox.shrink();
+    return TextButton.icon(
+      icon: const Icon(Icons.tune, size: 16),
+      label: Text(
+        'Daily ${budget.scheduledUsed}/${budget.dailyLimit} · Manual +${budget.manualBatch} · Limits & shares',
+      ),
+      onPressed: () async {
+        final body = await showDialog<Map<String, dynamic>>(
+          context: context,
+          builder: (_) => CollectionPreferences(budget: budget),
+        );
+        if (body == null) return;
+        try {
+          await widget.controller.saveBudget(kind, body);
+          message('Collection settings saved for all devices.');
+        } catch (error) {
+          message('Could not save collection settings. $error');
+        }
+      },
     );
   }
 

@@ -14,13 +14,14 @@ from human_attention.persistence import collection as runs, database as db
 
 def test_local_config_precedence_and_safe_errors(tmp_path, monkeypatch):
     path = tmp_path / "server.toml"
-    path.write_text('MANUAL_SOURCE_BATCH = 7\nAPIFY_TOKEN = "local-secret"\n')
+    path.write_text('INITIAL_MANUAL_PROVIDER_BATCH = 7\nAPIFY_TOKEN = "local-secret"\n')
     monkeypatch.setenv("HUMAN_ATTENTION_CONFIG", str(path))
     monkeypatch.delenv("APIFY_TOKEN", raising=False)
     assert config.get("APIFY_TOKEN") == "local-secret"
-    assert collection.config()["manual_batch"] == 7
-    monkeypatch.setenv("MANUAL_SOURCE_BATCH", "3")
-    assert collection.config()["manual_batch"] == 3
+    monkeypatch.delenv("INITIAL_MANUAL_PROVIDER_BATCH")
+    assert config.get("INITIAL_MANUAL_PROVIDER_BATCH") == "7"
+    monkeypatch.setenv("INITIAL_MANUAL_PROVIDER_BATCH", "3")
+    assert config.get("INITIAL_MANUAL_PROVIDER_BATCH") == "3"
     path.write_text('APIFY_TOKEN = "unterminated-secret')
     config._file.cache_clear()
     with pytest.raises(ValueError, match="syntax") as error:
@@ -104,7 +105,7 @@ def test_x_missing_credentials_disables_provider_and_does_not_leak(monkeypatch):
         ("reddit", "https://reddit.com/r/python", "subreddit"),
     ],
 )
-def test_subscription_validation_and_independent_budgets(kind, target, mode):
+def test_subscription_validation_and_shared_provider_budgets(kind, target, mode):
     client = TestClient(app)
     client.put(f"/providers/{kind}", json={"enabled": True})
     for name in ("A", "B"):
@@ -124,7 +125,7 @@ def test_subscription_validation_and_independent_budgets(kind, target, mode):
         for r in collection.results("new")["sources"]
         if r["source"].startswith(kind + "_")
     ]
-    assert len(own) == 2 and all(r["budget"] == 10 for r in own)
+    assert len(own) == 2 and all(r["budget"] == 5 for r in own)
     assert (
         client.post(
             "/subscriptions",
@@ -350,7 +351,8 @@ def test_github_trending_priority_shared_quota_and_buffer(monkeypatch):
         c.execute(
             "UPDATE sources SET config=jsonb_set(config,'{enabled}','false') WHERE id<>'github'"
         )
-    monkeypatch.setenv("MANUAL_SOURCE_BATCH", "3")
+    with db.connect() as c:
+        c.execute("UPDATE provider_budgets SET manual_batch=3 WHERE kind='github'")
     requests = []
     trending_ids = [0, 1]
 

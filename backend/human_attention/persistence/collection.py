@@ -5,18 +5,11 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from . import database as db, identity, pipeline
+from . import database as db, identity, pipeline, budgets
 from ..domain.contracts import CollectionRun, Source
 
 
-def enabled_sources():
-    with db.connect() as c:
-        return c.execute(
-            "SELECT id,kind FROM sources WHERE (config->>'enabled')::boolean"
-        ).fetchall()
-
-
-def authorize(request, kind, day, budgets, context):
+def authorize(request, kind, day, fraction, context, source=None):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         if c.execute(
@@ -44,10 +37,11 @@ def authorize(request, kind, day, budgets, context):
                 max(60, int(runtime.get("PIPELINE_TIMEOUT_SECONDS", "1800"))),
             ),
         )
-        for source, budget in budgets.items():
+        allocations = budgets.allocate(c, request, kind, day, fraction, source)
+        for source, budget in allocations.items():
             c.execute(
-                "INSERT INTO collection_runs(request,source,day,kind,budget) VALUES(%s,%s,%s,%s,%s)",
-                (request, source, day, kind, budget),
+                "INSERT INTO collection_runs(request,source,day,kind,budget,state) VALUES(%s,%s,%s,%s,%s,%s)",
+                (request, source, day, kind, budget, "pending" if budget else "complete"),
             )
 
     return {"accepted": True, "request_id": request}
@@ -68,13 +62,13 @@ def request_limit(kind):
 def claim(day):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
-        pipeline.advance(c)
         c.execute(
             "UPDATE collection_runs SET state='expired',lease=NULL WHERE state='pending' AND day<>%s",
             (day,),
         )
         c.execute("""UPDATE collection_runs r SET state='skipped',lease=NULL FROM sources s
           WHERE r.source=s.id AND r.state='pending' AND NOT (s.config->>'enabled')::boolean""")
+        pipeline.advance(c)
         row = c.execute("""SELECT r.*,s.config,s.version,s.device,s.kind source_kind FROM collection_runs r
           JOIN sources s ON s.id=r.source WHERE r.state='pending' AND r.due<=now()
           AND (r.lease IS NULL OR r.lease_until<=now())
