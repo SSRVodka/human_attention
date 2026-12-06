@@ -118,9 +118,13 @@ class _SavedListState extends State<SavedList> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Tooltip(
-                            message: item.sourceDateDetails,
+                            message: item.kind == 'image'
+                                ? ''
+                                : item.sourceDateDetails,
                             child: Text(
-                              '${item.sourceLabel} · ${item.sourceDateLabel}',
+                              item.kind == 'image'
+                                  ? item.sourceLabel
+                                  : '${item.sourceLabel} · ${item.sourceDateLabel}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
