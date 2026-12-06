@@ -39,6 +39,10 @@ def discover_once(h):
                     "role": "user",
                     "content": json.dumps(seeds, ensure_ascii=False)[:20000],
                 },
+                {
+                    "role": "user",
+                    "content": f"This run allows at most {context['search_calls']} search calls across all tools. Use them selectively; stop early if further searches add little value.",
+                },
             ]
         # Older queued jobs captured the task allowlist under "tools".
         definitions, routes = (
@@ -53,7 +57,7 @@ def discover_once(h):
             messages.append(
                 {
                     "role": "user",
-                    "content": 'Search is finished. Return only a JSON object with an items array using the evidence already supplied. Exclude seed articles and their mirrors. Copy evidence URLs exactly. If there are no suitable complementary results, return {"items":[]}.',
+                    "content": 'Search is finished. Return the final JSON from existing evidence, or {"items":[]} if nothing qualifies.',
                 }
             )
         message = chat(h, context, messages, definitions, task="discovery")

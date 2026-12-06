@@ -251,6 +251,14 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
 
     def chat(h, context, messages, definitions=None, *, task):
         assert task == "discovery"
+        instruction = context["tasks"]["discovery"]
+        assert messages[0]["content"] == instruction["prompt"] + "\n" + instruction.get(
+            "skill", ""
+        )
+        assert "at most 1 search calls" in messages[2]["content"]
+        if not definitions:
+            assert any(m.get("tool_calls") for m in messages)
+            assert any(m["role"] == "tool" for m in messages)
         assert "url" in json.loads(messages[1]["content"])[0]
         if not definitions:
             assert messages[-1]["role"] == "user"
