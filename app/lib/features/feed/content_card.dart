@@ -140,24 +140,25 @@ class ContentCard extends StatelessWidget {
                       fontSize: 11,
                       color: colors.onSurfaceVariant,
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            [
-                              if (row.language.isNotEmpty) row.language,
-                              row.author,
-                            ].where((value) => value.isNotEmpty).join(', '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (!image) ...[
-                          const SizedBox(width: 12),
+                    child: LayoutBuilder(
+                      builder: (context, bounds) => Row(
+                        children: [
                           Expanded(
-                            flex: 2,
-                            child: Align(
-                              alignment: Alignment.centerRight,
+                            child: Text(
+                              [
+                                if (row.language.isNotEmpty) row.language,
+                                row.author,
+                              ].where((value) => value.isNotEmpty).join(', '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (!image) ...[
+                            const SizedBox(width: 12),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: bounds.maxWidth * .55,
+                              ),
                               child: Tooltip(
                                 message: row.sourceDateDetails,
                                 child: Text(
@@ -166,9 +167,9 @@ class ContentCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),

@@ -612,9 +612,14 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                         key: viewport,
                         child: LayoutBuilder(
                           builder: (context, bounds) {
+                            final side =
+                                tab == 1 &&
+                                    MediaQuery.sizeOf(context).width > 800
+                                ? 48.0
+                                : 20.0;
                             columns = math.max(
                               1,
-                              ((bounds.maxWidth - 40 + 16) / 360).floor(),
+                              ((bounds.maxWidth - side * 2 + 16) / 360).floor(),
                             );
                             return CustomScrollView(
                               physics: const AlwaysScrollableScrollPhysics(),
@@ -624,39 +629,39 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               ),
                               slivers: [
                                 SliverPadding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
+                                  padding: EdgeInsets.fromLTRB(
+                                    side,
                                     24,
-                                    20,
+                                    side,
                                     0,
                                   ),
                                   sliver: SliverToBoxAdapter(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          tab == 0 ? 'Discover' : 'Saved',
-                                          style: const TextStyle(
-                                            fontSize: 30,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: -1,
+                                    child: tab == 1
+                                        ? SavedHeading(empty: saved.isEmpty)
+                                        : Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Discover',
+                                                style: const TextStyle(
+                                                  fontSize: 30,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: -1,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Text(
+                                                'Updates from your sources.',
+                                              ),
+                                            ],
                                           ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          tab == 0
-                                              ? 'Updates from your sources.'
-                                              : 'Your saved items.',
-                                        ),
-                                      ],
-                                    ),
                                   ),
                                 ),
                                 for (final day in days) ...[
                                   SliverPadding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: side,
                                       vertical: 16,
                                     ),
                                     sliver: SliverToBoxAdapter(
@@ -678,8 +683,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   SliverPadding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: side,
                                     ),
                                     sliver: SliverMasonryGrid(
                                       key: ValueKey('$tab-$day'),

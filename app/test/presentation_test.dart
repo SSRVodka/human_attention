@@ -223,6 +223,13 @@ void main() {
       final author = find.text('A very long author name, ' * 20);
       expect(tester.getRect(author).right, lessThan(tester.getRect(date).left));
       expect(tester.widget<Text>(author).overflow, TextOverflow.ellipsis);
+      final metadata = find
+          .ancestor(of: author, matching: find.byType(Row))
+          .first;
+      expect(
+        tester.getSize(author).width,
+        greaterThan(tester.getSize(metadata).width * .38),
+      );
       expect(
         tester.getRect(date).right,
         closeTo(tester.getRect(header).right, .1),

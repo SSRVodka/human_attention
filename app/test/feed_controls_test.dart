@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/data/api.dart';
 import 'package:human_attention/features/feed/feed_screen.dart';
+import 'package:human_attention/features/feed/saved_list.dart';
 import 'package:human_attention/features/media/media.dart';
 import 'package:human_attention/features/settings/appearance.dart';
 import 'package:human_attention/features/settings/source_preferences.dart';
@@ -176,6 +177,59 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  for (final width in [390.0, 1582.0]) {
+    testWidgets('Saved views share heading and responsive margins at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      appearance.savedList = true;
+      await tester.pumpWidget(MaterialApp(home: FeedScreen(api: SavedFeed())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Saved'));
+      await tester.pumpAndSettle();
+      for (final list in [true, false]) {
+        if (!list) {
+          await tester.tap(find.text('Cards'));
+          await tester.pumpAndSettle();
+        }
+        final heading = find.byType(SavedHeading);
+        expect(heading, findsOneWidget);
+        expect(
+          find.descendant(of: heading, matching: find.text('Saved')),
+          findsOneWidget,
+        );
+        expect(find.text('Your saved items.'), findsOneWidget);
+        final rect = tester.getRect(heading);
+        final railRight = width > 800
+            ? tester.getRect(find.byType(NavigationRail)).right
+            : 0.0;
+        expect(
+          rect.left - railRight,
+          greaterThanOrEqualTo(width > 800 ? 48 : 20),
+        );
+        expect(width - rect.right, greaterThanOrEqualTo(width > 800 ? 48 : 20));
+        if (list) {
+          expect(rect.width, lessThanOrEqualTo(960));
+          expect(rect.left - railRight, closeTo(width - rect.right, .1));
+          expect(
+            tester.getRect(find.byKey(const ValueKey('saved-saved0'))).left,
+            rect.left,
+          );
+        } else {
+          expect(
+            tester.getRect(find.text('Collected 2026-12-05')).left,
+            rect.left,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   for (final width in [600.0, 1582.0]) {
     testWidgets(
       'swiping through paginated day boundaries stays continuous at $width',
