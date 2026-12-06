@@ -374,6 +374,85 @@ def test_mcp_allowlist_credentials_and_evidence(monkeypatch):
     assert rows[0]["url"] == "https://example.org/article"
 
 
+def test_deepseek_search_credentials_request_and_evidence(monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "")
+    assert tools.catalog(["deepseek_search"], []) == ([], {})
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
+    assert tools.catalog([], []) == ([], {})
+    definitions, routes = tools.catalog(["deepseek_search"], [])
+    assert (
+        definitions[0]["function"]["parameters"]["properties"]["query"]["maxLength"]
+        == 128
+    )
+    monkeypatch.setenv("AI_SEARCH_ITEMS", "7")
+    query = "机器学习 site:arxiv.org after:2026-12-01"
+    stamp = "2026-12-06T00:00:00+00:00"
+
+    def respond(request):
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
+        assert request.headers["authorization"] == "Bearer test-only"
+        assert json.loads(request.content) == {
+            "query": query,
+            "count": 7,
+            "need_content": False,
+        }
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://example.org/news",
+                        "title": "News",
+                        "summary": "Model evidence",
+                        "snippet": "Short preview",
+                        "date": stamp,
+                    },
+                    {
+                        "url": "https://example.org/undated",
+                        "snippet": "Fallback",
+                        "date": None,
+                    },
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        result = tools.invoke(routes["deepseek_search"], {"query": query}, h)
+    evidence = tools.evidence(result)
+    assert evidence[0] == {
+        "url": "https://example.org/news",
+        "title": "News",
+        "text": "Model evidence",
+        "published": stamp,
+    }
+    assert evidence[1]["text"] == "Fallback" and evidence[1]["published"] is None
+
+
+def test_deepseek_search_invalid_queries_empty_results_and_http_errors(monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only")
+    calls = []
+    status = 200
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(status, json={"results": []})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as h:
+        for query in ("", "   ", "x" * 129, None):
+            with pytest.raises(ValueError):
+                tools.invoke(("deepseek", "search"), {"query": query}, h)
+        assert calls == []
+        assert tools.invoke(("deepseek", "search"), {"query": "test"}, h) == []
+        for status in (401, 402, 429, 503):
+            with pytest.raises(httpx.HTTPStatusError):
+                tools.invoke(("deepseek", "search"), {"query": "test"}, h)
+        assert len(calls) == 5  # No hidden retries consume extra search calls.
+
+
 @pytest.mark.parametrize("trigger", ["scheduled", "manual"])
 def test_independent_modules_parallel_results_and_regeneration(monkeypatch, trigger):
     from threading import Barrier

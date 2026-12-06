@@ -1,4 +1,4 @@
-"""General-LLM-only tools: existing searches and configurable MCP servers."""
+"""General-LLM-only tools: adapter searches, DeepSeek, and MCP servers."""
 
 import asyncio
 import json
@@ -10,6 +10,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from ... import config
 from ...domain.contracts import Source
 from .. import sources
+from . import deepseek
 
 
 async def remote(server, name=None, arguments=None):
@@ -36,6 +37,9 @@ async def remote(server, name=None, arguments=None):
 
 def catalog(allowed, enabled_kinds):
     tools, routes = [], {}
+    if "deepseek_search" in allowed and config.get("DEEPSEEK_API_KEY", "").strip():
+        tools.append(deepseek.DEFINITION)
+        routes["deepseek_search"] = ("deepseek", "search")
     for kind in ("google_news", "arxiv", "github"):
         name = "local_" + kind
         if name in allowed and kind in enabled_kinds:
@@ -88,6 +92,8 @@ def catalog(allowed, enabled_kinds):
 
 def invoke(route, arguments, h):
     server, name = route
+    if server == "deepseek":
+        return deepseek.search(h, arguments)
     if server == "local":
         query = arguments["query"]
         cfg = {
