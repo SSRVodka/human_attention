@@ -225,14 +225,15 @@ def test_stale_analysis_lease_and_config_snapshot(monkeypatch):
 def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     setup(monkeypatch, mode="general", count=1)
     monkeypatch.setenv("AI_SEARCH_CALLS", "1")
-    monkeypatch.setattr(
-        tools,
-        "catalog",
-        lambda *args: (
+
+    def catalog(allowed, kinds):
+        assert "deepseek_search" in allowed
+        return (
             [{"type": "function", "function": {"name": "search"}}],
             {"search": ("fake", "search")},
-        ),
-    )
+        )
+
+    monkeypatch.setattr(tools, "catalog", catalog)
     monkeypatch.setattr(
         tools,
         "invoke",
@@ -312,9 +313,14 @@ def test_skills_scoped_and_partial_result_validation(monkeypatch):
     monkeypatch.setattr(
         tasks.config,
         "section",
-        lambda _: {"quality": {"skill": "must not reach Jev", "tools": ["search"]}},
+        lambda _: {
+            "quality": {"skill": "must not reach Jev", "allow_tools": ["search"]},
+            "discovery": {"allow_tools": []},
+        },
     )
     assert set(tasks.context()["tasks"]["quality"]) == {"prompt"}
+    assert tasks.context()["tasks"]["discovery"]["allow_tools"] == []
+    assert "tools" not in tasks.context()["tasks"]["discovery"]
     with pytest.raises(ValueError):
         from human_attention.domain.pipeline import quality_score
 

@@ -38,8 +38,9 @@ def discover_once(h):
                     "content": json.dumps(seeds, ensure_ascii=False)[:20000],
                 },
             ]
+        # Older queued jobs captured the task allowlist under "tools".
         definitions, routes = (
-            tools.catalog(task.get("tools", []), row["kinds"])
+            tools.catalog(task.get("allow_tools", task.get("tools", [])), row["kinds"])
             if row["calls"] < context["search_calls"]
             else ([], {})
         )
