@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 class Api {
   String base = const String.fromEnvironment(
     'API_URL',
@@ -8,6 +10,18 @@ class Api {
   );
   final HttpClient client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
+
+  Future<void> restoreConnection() async {
+    final preferences = await SharedPreferences.getInstance();
+    base = preferences.getString('backendUrl') ?? base;
+  }
+
+  Future<void> saveConnection(String value) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString('backendUrl', value);
+    base = value;
+  }
+
   Future<Map<String, dynamic>> request(
     String path, {
     String method = 'GET',

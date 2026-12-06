@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'features/settings/appearance.dart';
 import 'features/feed/feed_screen.dart';
+import 'data/api.dart';
 
 class AttentionApp extends StatelessWidget {
-  const AttentionApp({super.key});
+  const AttentionApp({super.key, this.api});
+  final Api? api;
   @override
   Widget build(BuildContext context) {
     ThemeData theme(Brightness brightness) => ThemeData(
@@ -26,7 +28,7 @@ class AttentionApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: theme(Brightness.light),
         darkTheme: theme(Brightness.dark),
-        home: const FeedScreen(),
+        home: FeedScreen(api: api),
       ),
     );
   }

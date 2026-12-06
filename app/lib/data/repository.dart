@@ -5,7 +5,7 @@ class Repository {
   Repository(this.api);
   final Api api;
   String get base => api.base;
-  set base(String value) => api.base = value;
+  Future<void> saveConnection(String value) => api.saveConnection(value);
   void dispose() => api.client.close();
   Future<FeedPage> page(String? cursor) async => FeedPage.fromJson(
     await api.request(

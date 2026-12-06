@@ -362,9 +362,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (uri != null &&
           ['http', 'https'].contains(uri.scheme) &&
           uri.host.isNotEmpty) {
-        widget.controller.repository.base = controller.text.trim().replaceFirst(
-          RegExp(r'/+$'),
-          '',
+        await widget.controller.repository.saveConnection(
+          controller.text.trim().replaceFirst(RegExp(r'/+$'), ''),
         );
 
         await widget.onConnectionChanged();

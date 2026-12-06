@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/data/api.dart';
 import 'package:human_attention/data/models.dart';
 import 'package:human_attention/data/repository.dart';
@@ -82,6 +83,23 @@ class MemoryRepository extends Repository {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('backend address persists across API instances', () async {
+    SharedPreferences.setMockInitialValues({});
+    final original = Api();
+    final restored = Api();
+    addTearDown(() {
+      original.client.close();
+      restored.client.close();
+    });
+    final initial = original.base;
+    await original.restoreConnection();
+    expect(original.base, initial);
+    await original.saveConnection('http://10.126.126.3:8787');
+    await restored.restoreConnection();
+    expect(restored.base, 'http://10.126.126.3:8787');
+    SharedPreferences.setMockInitialValues({});
+  });
   test(
     'refresh retains request identity and mixes only new arrivals',
     () async {

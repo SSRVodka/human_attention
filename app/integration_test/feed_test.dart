@@ -63,6 +63,14 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await Future<void>.delayed(const Duration(seconds: 1));
       await tester.pump();
+      for (
+        var i = 0;
+        i < 40 && find.text('Open source').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 250));
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
       expect(find.text('Open source'), findsWidgets);
       select(days.first);
       await tester.pump(const Duration(seconds: 1));
@@ -95,7 +103,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(seconds: 1));
     await tester.pump();
-    expect(find.text('Worth coming back to.'), findsOneWidget);
+    expect(find.text('Your saved items.'), findsOneWidget);
     await tester.tap(find.text('List'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byTooltip('Remove bookmark'), findsWidgets);
@@ -110,7 +118,10 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(seconds: 1));
     await tester.pump();
-    expect(find.text('Make room for what matters.'), findsOneWidget);
+    expect(
+      find.text('Changes to sources apply to the next refresh.'),
+      findsOneWidget,
+    );
     expect(find.text('GITHUB'), findsOneWidget);
     expect(find.text('ARXIV'), findsOneWidget);
     expect(find.byType(Switch), findsWidgets);
