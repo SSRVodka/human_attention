@@ -14,6 +14,32 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('publication date never falls back to update or collection time', () {
+    final item = FeedItem.fromJson({
+      'published': '2026-12-01T01:00:00+08:00',
+      'updated': '2026-12-03T01:00:00+08:00',
+      'collection_day': '2026-12-06',
+    });
+    final local = DateTime.parse('2026-12-01T01:00:00+08:00').toLocal();
+    expect(item.publishedTime, local);
+    expect(
+      item.sourceDateLabel,
+      'Published ${local.toIso8601String().split('T').first}',
+    );
+    for (final published in [null, 'bad']) {
+      final unknown = FeedItem.fromJson({
+        'published': published,
+        'updated': '2026-12-03T00:00:00Z',
+        'collection_day': '2026-12-06',
+      });
+      expect(unknown.sourceDateLabel, 'Publication date unavailable');
+    }
+    final repo = FeedItem.fromJson({
+      'kind': 'repository',
+      'published': '2026-12-03T00:00:00Z',
+    });
+    expect(repo.sourceDateDetails, contains('Repository created'));
+  });
   testWidgets(
     'news previews use lazy thumbnails and source icons are distinct',
     (tester) async {
@@ -186,7 +212,7 @@ void main() {
         tester.getRect(quality).right,
         closeTo(tester.getRect(header).right, .1),
       );
-      final date = find.text('2026-12-06');
+      final date = find.text('Published 2026-12-06');
       final author = find.text('A very long author name, ' * 20);
       expect(tester.getRect(author).right, lessThan(tester.getRect(date).left));
       expect(tester.widget<Text>(author).overflow, TextOverflow.ellipsis);

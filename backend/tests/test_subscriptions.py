@@ -304,3 +304,34 @@ def test_terminal_source_failure_releases_successful_batch(monkeypatch):
     assert results["done"]
     assert sorted(r["state"] for r in results["sources"]) == ["exhausted", "failed"]
     assert len(feed.page()["items"]) == 1
+
+
+def test_source_publication_dates_do_not_fall_back_to_updates():
+    from human_attention.domain.contracts import ContentItem
+    from human_attention.domain.pipeline import fresh
+    from datetime import datetime, timezone
+
+    atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>Dates</title>
+    <entry><id>one</id><title>Both</title><published>2026-12-04T08:00:00+08:00</published><updated>2026-12-05T09:00:00Z</updated></entry>
+    <entry><id>two</id><title>Updated only</title><updated>2026-12-05T09:00:00Z</updated></entry>
+    <entry><id>three</id><title>Unknown</title><published>invalid</published></entry>
+    </feed>"""
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=atom))
+    ) as h:
+        rows = sources.fetch(
+            Source(id="rss_dates", kind="rss", config={
+                "url": "https://example.org/feed", "name": "Dates"
+            }), None, h
+        ).items
+    assert rows[0].published == "2026-12-04T00:00:00+00:00"
+    assert rows[1].published is None
+    assert rows[2].published is None
+    now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    assert not fresh(rows[1].model_dump(), "rss", allow_undated=False, now=now)
+    assert not fresh(rows[2].model_dump(), "rss", allow_undated=False, now=now)
+    invalid = ContentItem(
+        id="unknown", source="rss", kind="article", title="Unknown",
+        url="https://example.org", published="2026-12-01"
+    )
+    assert invalid.published is None

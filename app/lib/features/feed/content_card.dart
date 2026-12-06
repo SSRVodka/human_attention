@@ -163,10 +163,17 @@ class ContentCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (row.published != null) ...[
-                          const SizedBox(width: 12),
-                          Text(row.published.toString().split('T').first),
-                        ],
+                        const SizedBox(width: 12),
+                        Flexible(
+                          flex: 2,
+                          child: Tooltip(
+                            message: row.sourceDateDetails,
+                            child: Text(
+                              row.sourceDateLabel,
+                              textAlign: TextAlign.right,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),

@@ -108,7 +108,7 @@ def fetch(source, operation, config, cursor, device, h):
                 or "\n".join((title, entry.get("published", ""), text))
             )
             key = hashlib.sha256(identity.encode()).hexdigest()
-            stamp = entry.get("published_parsed") or entry.get("updated_parsed")
+            stamp = entry.get("published_parsed")
             published = (
                 datetime.fromtimestamp(calendar.timegm(stamp), timezone.utc).isoformat()
                 if stamp

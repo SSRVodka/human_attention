@@ -32,7 +32,7 @@ class TimelineRail extends StatelessWidget {
                 ),
               ),
             Tooltip(
-              message: day,
+              message: 'Collection day: $day',
               child: InkWell(
                 onTap: () => onSelect(day),
                 borderRadius: BorderRadius.circular(8),

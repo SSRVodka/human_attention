@@ -599,7 +599,12 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       underline: const SizedBox.shrink(),
                       items: timelineDays
                           .map(
-                            (d) => DropdownMenuItem(value: d, child: Text(d)),
+                            (d) => DropdownMenuItem(
+                              value: d,
+                              child: Text(
+                                d == 'Earlier collection' ? d : 'Collected $d',
+                              ),
+                            ),
                           )
                           .toList(),
                       onChanged: (day) {
@@ -670,7 +675,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                     ),
                                     sliver: SliverToBoxAdapter(
                                       child: Text(
-                                        day,
+                                        day == 'Earlier collection'
+                                            ? day
+                                            : 'Collected $day',
                                         key: tab == 0
                                             ? dayKeys.putIfAbsent(
                                                 day,

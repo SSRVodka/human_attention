@@ -1,6 +1,6 @@
 """Apify runs persist across collection claims; polling never holds a worker lease."""
 
-from datetime import datetime, timezone
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from html import unescape
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -111,13 +111,16 @@ def fetch(source, operation, config, cursor, device, h):
             or raw.get("datetime")
         )
         published = None
-        if stamp:
+        if isinstance(stamp, str):
             try:
-                published = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-            except ValueError:
-                published = parsedate_to_datetime(stamp)
-            if published.tzinfo is None:
-                published = published.replace(tzinfo=timezone.utc)
+                try:
+                    published = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                except ValueError:
+                    published = parsedate_to_datetime(stamp)
+                if published.tzinfo is None:
+                    published = None
+            except (ValueError, TypeError):
+                pass
         rows.append(
             item(
                 source,

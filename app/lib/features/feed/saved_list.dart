@@ -69,7 +69,7 @@ class _SavedListState extends State<SavedList> {
                       : Icons.expand_more,
                 ),
                 title: Text(
-                  month,
+                  month == 'Earlier collection' ? month : 'Collected $month',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 trailing: Text('${groups[month]!.length}'),
@@ -117,10 +117,13 @@ class _SavedListState extends State<SavedList> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: Text(
-                            '${item.sourceLabel} · ${item.collectionDay ?? 'Undated'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          subtitle: Tooltip(
+                            message: item.sourceDateDetails,
+                            child: Text(
+                              '${item.sourceLabel} · ${item.sourceDateLabel}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           trailing: IconButton(
                             tooltip: 'Remove bookmark',

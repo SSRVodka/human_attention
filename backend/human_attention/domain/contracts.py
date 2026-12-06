@@ -1,9 +1,9 @@
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from enum import StrEnum
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SourceKind(StrEnum):
@@ -55,6 +55,17 @@ class ContentItem(BaseModel):
     text: str = ""
     author: str = ""
     published: str | None = None
+
+    @field_validator("published", mode="before")
+    @classmethod
+    def source_timestamp(cls, value):
+        if not isinstance(value, str):
+            return None
+        try:
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return stamp.astimezone(timezone.utc).isoformat() if stamp.tzinfo else None
+        except ValueError:
+            return None
 
 
 @dataclass

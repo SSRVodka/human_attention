@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 
 from .. import config
@@ -97,9 +97,7 @@ def discover_once(h):
                                 )
                             except ValueError:
                                 dt = parsedate_to_datetime(stamp)
-                            stamp = (
-                                dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-                            ).isoformat()
+                            stamp = dt.isoformat() if dt.tzinfo else None
                         except (ValueError, TypeError):
                             stamp = None
                     item = {

@@ -43,6 +43,14 @@ class FeedItem {
   final String language;
   final String? sourceName;
   final String? published;
+
+  DateTime? get publishedTime => DateTime.tryParse(published ?? '')?.toLocal();
+  String get sourceDateLabel => publishedTime == null
+      ? 'Publication date unavailable'
+      : '${kind == 'repository' ? 'Created' : 'Published'} ${publishedTime!.toIso8601String().split('T').first}';
+  String get sourceDateDetails => publishedTime == null
+      ? 'Source publication date unavailable'
+      : '${kind == 'repository' ? 'Repository created' : 'Published'}: $publishedTime\nLocal time (${publishedTime!.timeZoneName})';
   final String? collectionDay, refreshId;
   final String? original, image;
   final double width;
