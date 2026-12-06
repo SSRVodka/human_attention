@@ -8,7 +8,8 @@ def database(monkeypatch):
         "DATABASE_URL",
         "postgresql://attention:attention-local@localhost:55432/attention_test",
     )
-    monkeypatch.setenv("AI_PROVIDER", "off")
+    monkeypatch.setenv("SYSTEM1_ENABLED", "false")
+    monkeypatch.setenv("LLM_ENABLED", "false")
     monkeypatch.setenv("INITIAL_DAILY_PROVIDER_LIMIT", "20")
     monkeypatch.setenv("INITIAL_MANUAL_PROVIDER_BATCH", "10")
     monkeypatch.setenv("COLLECTION_TIMES", "")

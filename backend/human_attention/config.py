@@ -61,3 +61,13 @@ def section(name):
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a TOML table")
     return value
+
+
+def ai_module(mode):
+    prefix = "SYSTEM1" if mode == "openjev" else "LLM"
+    return {
+        "mode": mode if get(prefix + "_ENABLED", "false").lower() == "true" else "off",
+        "model": get(prefix + "_MODEL", ""),
+        "base": get(prefix + "_BASE_URL", ""),
+        "credential": prefix + "_API_KEY",
+    }

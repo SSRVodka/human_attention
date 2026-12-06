@@ -3,7 +3,7 @@
 from uuid import uuid4
 from psycopg.types.json import Jsonb
 from . import database as db
-from ..domain.pipeline import needs_analysis
+from ..domain.pipeline import needs_analysis, analysis_contexts
 from ..domain.contracts import ApplicationError
 
 
@@ -12,7 +12,9 @@ def advance(c):
     from ..domain.pipeline import local_day
     from . import budgets
 
-    budgets.redistribute(c, local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai")))
+    budgets.redistribute(
+        c, local_day(config.get("COLLECTION_TIMEZONE", "Asia/Shanghai"))
+    )
     c.execute("""UPDATE collection_runs r SET state='expired',lease=NULL FROM pipeline_runs p
       WHERE r.request=p.request AND p.deadline<=now() AND r.state='pending'""")
     c.execute("""UPDATE analysis_jobs SET state='failed',error='Analysis deadline exceeded',lease=NULL,
@@ -30,8 +32,8 @@ def advance(c):
     c.execute("""INSERT INTO discovery_jobs(request)
       SELECT p.request FROM pipeline_runs p JOIN collection_requests q ON q.request=p.request
       WHERE NOT p.done AND q.kind='scheduled' AND q.released IS NOT NULL AND p.deadline>now()
-      AND p.context->>'mode'='general' AND (p.context->>'search_calls')::int>0
-      AND EXISTS(SELECT 1 FROM analysis_jobs a WHERE a.request=p.request AND a.state='complete')
+      AND p.context->'modules'->'summary'->>'mode'='general' AND (p.context->>'search_calls')::int>0
+      AND EXISTS(SELECT 1 FROM collection_runs r WHERE r.request=p.request AND r.collected>0)
       ON CONFLICT DO NOTHING""")
     c.execute("""UPDATE pipeline_runs p SET done=true FROM collection_requests q
       WHERE q.request=p.request AND q.released IS NOT NULL
@@ -75,15 +77,18 @@ def prepare(c, run):
         (run["id"],),
     ).fetchall()
     for row in rows:
-        analyze = needs_analysis(ctx["mode"], row["kind"]) and (
-            run["kind"] == "scheduled" or ctx["mode"] == "openjev"
-        )
+        tasks = [
+            task
+            for task in analysis_contexts(ctx)
+            if needs_analysis(task["mode"], row["kind"])
+            and (run["kind"] == "scheduled" or task["task"] == "quality")
+        ]
         c.execute(
             "INSERT INTO publications(item,ready) VALUES(%s,%s)",
-            (row["id"], run["kind"] == "manual" or not analyze),
+            (row["id"], run["kind"] == "manual" or not tasks),
         )
-        if analyze:
-            enqueue(c, row, ctx, run["request"], pipeline["deadline"])
+        for task in tasks:
+            enqueue(c, row, task, run["request"], pipeline["deadline"])
 
 
 def enqueue(c, row, context, request, deadline):
@@ -94,54 +99,54 @@ def enqueue(c, row, context, request, deadline):
         "hash": row["hash"],
     }
     c.execute(
-        """INSERT INTO analysis_jobs(item,request,context,input,deadline)
-      VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-        (row["id"], request, Jsonb(context), Jsonb(data), deadline),
+        """INSERT INTO analysis_jobs(item,task,request,context,input,deadline)
+      VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(item,task) DO UPDATE SET
+        request=excluded.request,context=excluded.context,input=excluded.input,
+        deadline=excluded.deadline,state='pending',error=NULL,attempts=0,due=now(),
+        lease=NULL,lease_until=NULL,changed=clock_timestamp()""",
+        (row["id"], context["task"], request, Jsonb(context), Jsonb(data), deadline),
     )
     c.execute(
         "UPDATE publications SET changed=clock_timestamp() WHERE item=%s", (row["id"],)
     )
 
 
-def request_analysis(item, day, context):
+def request_analysis(item, context):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         row = c.execute(
-            """SELECT i.*,s.config,s.kind,q.kind trigger,p.ready FROM items i
-          JOIN sources s ON s.id=i.source JOIN publications p ON p.item=i.id
-          JOIN collection_runs r ON r.id=i.batch JOIN collection_requests q ON q.request=r.request
-          WHERE i.id=%s""",
+            "SELECT i.*,s.config,s.kind FROM items i JOIN sources s ON s.id=i.source WHERE i.id=%s",
             (item,),
         ).fetchone()
         if not row:
-            raise ApplicationError(404, "Analyzable item not found")
+            raise ApplicationError(404, "Item not found")
+        task = next(
+            (task for task in analysis_contexts(context) if task["task"] == "summary"),
+            None,
+        )
+        if task is None:
+            raise ApplicationError(409, "Enable LLM summaries on the server")
+        advance(c)
         existing = c.execute(
-            "SELECT state FROM analysis_jobs WHERE item=%s", (item,)
+            "SELECT state FROM analysis_jobs WHERE item=%s AND task='summary'", (item,)
         ).fetchone()
-        if existing:
-            return {"state": existing["state"]}
-        if (
-            context["mode"] != "general"
-            or not needs_analysis("general", row["kind"])
-            or row["collection_day"] != day
-            or row["trigger"] != "manual"
-            or not row["ready"]
-        ):
-            raise ApplicationError(
-                409,
-                "Analysis is available for today's manually collected news and literature",
-            )
+        if existing and existing["state"] == "pending":
+            return {"state": "pending"}
         deadline = c.execute("SELECT now()+interval '15 minutes' t").fetchone()["t"]
-        enqueue(c, row, context, None, deadline)
+        enqueue(c, row, task, None, deadline)
         return {"state": "pending"}
 
 
-def claim_analysis():
+def claim_analysis(task=None):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         advance(c)
-        first = c.execute("""SELECT * FROM analysis_jobs WHERE state='pending' AND due<=now()
-          AND (lease IS NULL OR lease_until<=now()) ORDER BY due,item LIMIT 1 FOR UPDATE""").fetchone()
+        first = c.execute(
+            """SELECT * FROM analysis_jobs WHERE state='pending' AND due<=now()
+          AND (lease IS NULL OR lease_until<=now()) AND (%s::text IS NULL OR task=%s)
+          ORDER BY due,item LIMIT 1 FOR UPDATE""",
+            (task, task),
+        ).fetchone()
         if not first:
             return []
         size = (
@@ -160,8 +165,8 @@ def claim_analysis():
             row["lease"] = token
             row["attempts"] += 1
             c.execute(
-                "UPDATE analysis_jobs SET lease=%s,lease_until=now()+interval '120 seconds',attempts=attempts+1 WHERE item=%s",
-                (token, row["item"]),
+                "UPDATE analysis_jobs SET lease=%s,lease_until=now()+interval '120 seconds',attempts=attempts+1 WHERE item=%s AND task=%s",
+                (token, row["item"], row["task"]),
             )
         return rows
 
@@ -179,17 +184,21 @@ def finish_analysis(rows, results, error):
                 else "pending"
             )
             c.execute(
-                """UPDATE analysis_jobs SET state=%s,result=%s,error=%s,lease=NULL,
+                """UPDATE analysis_jobs SET state=%s,result=CASE WHEN %s::jsonb IS NULL OR (%s::jsonb='{"summary": []}'::jsonb AND result IS NOT NULL)
+                THEN result ELSE %s::jsonb END,error=%s,lease=NULL,
               due=now()+%s*interval '1 second',changed=clock_timestamp()
-              WHERE item=%s AND lease=%s AND lease_until>now() AND state='pending'""",
+              WHERE item=%s AND task=%s AND lease=%s AND lease_until>now() AND state='pending'""",
                 (
                     state,
+                    Jsonb(result) if result is not None else None,
+                    Jsonb(result) if result is not None else None,
                     Jsonb(result) if result is not None else None,
                     None
                     if result is not None
                     else error or "Invalid or missing result",
                     min(60, 2 ** row["attempts"]),
                     row["item"],
+                    row["task"],
                     row["lease"],
                 ),
             )
@@ -210,6 +219,7 @@ def rating(item, score):
 
 def export_ratings():
     with db.connect() as c:
-        return c.execute("""SELECT r.item,r.score,r.changed,i.data content,a.context analysis_context,a.result
-          FROM ratings r JOIN items i ON i.id=r.item LEFT JOIN analysis_jobs a ON a.item=i.id
-          ORDER BY r.changed,r.item""").fetchall()
+        return c.execute("""SELECT r.item,r.score,r.changed,i.data content,
+          (SELECT jsonb_object_agg(a.task,jsonb_build_object('context',a.context,'result',a.result))
+           FROM analysis_jobs a WHERE a.item=i.id) analysis
+          FROM ratings r JOIN items i ON i.id=r.item ORDER BY r.changed,r.item""").fetchall()

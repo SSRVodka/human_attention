@@ -39,19 +39,19 @@ CREATE TABLE IF NOT EXISTS publications (
  item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
  ready boolean NOT NULL DEFAULT false, changed timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE IF NOT EXISTS analysis_jobs (
- item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ item text REFERENCES items(id) ON DELETE CASCADE, task text NOT NULL DEFAULT 'quality',
  request text REFERENCES collection_requests(request) ON DELETE CASCADE,
  context jsonb NOT NULL, input jsonb NOT NULL, state text NOT NULL DEFAULT 'pending',
  result jsonb, error text, attempts int NOT NULL DEFAULT 0, due timestamptz NOT NULL DEFAULT now(),
  deadline timestamptz NOT NULL, lease text, lease_until timestamptz,
- changed timestamptz NOT NULL DEFAULT clock_timestamp());
+ changed timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(item,task));
 CREATE TABLE IF NOT EXISTS discovery_jobs (
  request text PRIMARY KEY REFERENCES collection_requests(request) ON DELETE CASCADE,
  state text NOT NULL DEFAULT 'pending', calls int NOT NULL DEFAULT 0, transcript jsonb NOT NULL DEFAULT '[]',
  evidence jsonb NOT NULL DEFAULT '[]', lease text, lease_until timestamptz, error text);
 CREATE TABLE IF NOT EXISTS ratings (
  item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
- score int NOT NULL CHECK(score BETWEEN 1 AND 5),
+ score int NOT NULL CHECK(score BETWEEN 0 AND 5),
  changed timestamptz NOT NULL DEFAULT clock_timestamp());
 
 CREATE TABLE IF NOT EXISTS provider_budgets (
@@ -62,3 +62,13 @@ CREATE TABLE IF NOT EXISTS collection_allocations (
  request text REFERENCES collection_requests(request) ON DELETE CASCADE,
  provider text NOT NULL, budget int NOT NULL, weights jsonb NOT NULL, prior jsonb NOT NULL,
  PRIMARY KEY(request,provider));
+
+CREATE OR REPLACE VIEW item_analysis AS
+ SELECT item,
+   CASE WHEN count(result)=0 THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object(
+     'quality', max((result->>'quality')::numeric) FILTER (WHERE task='quality'),
+     'summary', (array_agg(result->'summary') FILTER (WHERE task='summary'))[1],
+     'recommended', bool_or(task='discovery'))) END result,
+   max(state) FILTER (WHERE task='summary') state,
+   max(changed) changed
+ FROM analysis_jobs GROUP BY item;

@@ -124,7 +124,7 @@ class _SavedListState extends State<SavedList> {
                             child: Text(
                               item.kind == 'image'
                                   ? item.sourceLabel
-                                  : '${item.sourceLabel} · ${item.sourceDateLabel}',
+                                  : '${item.sourceLabel}, ${item.sourceDateLabel}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),

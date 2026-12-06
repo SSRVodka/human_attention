@@ -47,7 +47,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Make room for what matters.',
+                'Settings',
                 style: TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w700,
@@ -55,13 +55,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Choose your appearance, sources, and interests. Source changes apply to the next scheduled or manual pull.',
-              ),
+              const Text('Changes to sources apply to the next refresh.'),
               const SizedBox(height: 24),
               const AppearanceSettings(),
               Text(
-                "Collection: ${status?.timezone ?? '—'} · ${(status?.times ?? []).join(', ')}",
+                "Schedule: ${(status?.times ?? []).join(', ')} (${status?.timezone ?? '—'})",
               ),
               const SizedBox(height: 16),
               ...list.where((source) => !source.subscription).map(sourceCard),
@@ -96,7 +94,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           if (provider.setup != null) Text(provider.setup!),
                           if (!provider.enabled && provider.ready)
                             const Text(
-                              'Paused · subscriptions and saved articles are retained.',
+                              'Paused. Your subscriptions and saved articles are kept.',
                             ),
                           ...list
                               .where((source) => source.kind == provider.kind)
@@ -114,14 +112,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               const SizedBox(height: 12),
               const Text(
-                'MODEL',
+                'AI',
                 style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 1),
               ),
               const SizedBox(height: 8),
               Text(
-                status?.ai == null || status?.ai == 'off'
-                    ? 'AI is off. Discovery uses your source preferences.'
-                    : '${status?.ai} · ${status?.pending} pending',
+                '${aiDescription(status?.ai)}\n${status?.pending ?? 0} tasks pending',
               ),
               const SizedBox(height: 28),
               ListTile(
@@ -174,15 +170,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               if (source.kind == 'github' && config['trending'] == true)
                 Text(
-                  'Trending first · ${config['trending_period'] ?? 'daily'}',
+                  'Trending first (${config['trending_period'] ?? 'daily'})',
                 ),
               Text(
                 source.kind == 'wallpaper' && (config['topics'] ?? '').isEmpty
-                    ? 'All categories · random images'
+                    ? 'Random images from all categories'
                     : config['topics'] ?? '',
               ),
               Text(
-                '${source.count} collected · scheduled or manual pulls',
+                '${source.count} collected',
                 style: const TextStyle(fontSize: 12),
               ),
               Text(
@@ -237,7 +233,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return TextButton.icon(
       icon: const Icon(Icons.tune, size: 16),
       label: Text(
-        'Daily ${budget.scheduledUsed}/${budget.dailyLimit} · Manual +${budget.manualBatch} · Limits & shares',
+        'Daily: ${budget.scheduledUsed}/${budget.dailyLimit}\nManual refresh: ${budget.manualBatch}',
+        textAlign: TextAlign.start,
       ),
       onPressed: () async {
         final body = await showDialog<Map<String, dynamic>>(
@@ -259,9 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await widget.controller.setProvider(provider.kind, enabled);
     } catch (_) {
-      message(
-        'Could not update provider. Check server configuration and connection.',
-      );
+      message('Could not update source. Check your server connection.');
     }
   }
 

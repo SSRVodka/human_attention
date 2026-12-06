@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -31,3 +32,19 @@ def needs_analysis(mode, kind):
 
 def local_day(zone, now=None):
     return (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(zone)).date()
+
+
+def analysis_contexts(context):
+    common = {key: value for key, value in context.items() if key != "modules"}
+    return [
+        {**common, **settings, "task": task}
+        for task, settings in context["modules"].items()
+        if settings["mode"] != "off"
+    ]
+
+
+def quality_score(value):
+    score = float(value)
+    if not math.isfinite(score) or not 0 <= score <= 100:
+        raise ValueError("Quality must be between 0 and 100")
+    return score

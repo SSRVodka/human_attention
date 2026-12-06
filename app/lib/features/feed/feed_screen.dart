@@ -603,7 +603,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                         scroll.jumpTo(0);
                         setState(() => newItems = 0);
                       },
-                      child: Text('$newItems new items · Back to top'),
+                      child: Text('$newItems new items. Back to top'),
                     ),
                   Expanded(
                     child: RefreshIndicator(
@@ -636,9 +636,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          tab == 0
-                                              ? 'A little more perspective.'
-                                              : 'Worth coming back to.',
+                                          tab == 0 ? 'Discover' : 'Saved',
                                           style: const TextStyle(
                                             fontSize: 30,
                                             fontWeight: FontWeight.w700,
@@ -646,8 +644,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                           ),
                                         ),
                                         const SizedBox(height: 8),
-                                        const Text(
-                                          'Ideas, useful tools, and a moment outside.',
+                                        Text(
+                                          tab == 0
+                                              ? 'Updates from your sources.'
+                                              : 'Your saved items.',
                                         ),
                                       ],
                                     ),
@@ -812,7 +812,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       try {
         await controller.analyze(row);
       } catch (_) {
-        message('Could not request analysis.');
+        message('Could not request a summary.');
       }
     },
     onRating: (score) async {

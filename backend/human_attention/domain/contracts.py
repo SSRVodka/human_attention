@@ -111,7 +111,7 @@ class Feedback(BaseModel):
     saved: bool | None = None
     disliked: bool | None = None
     viewed: bool = False
-    rating: int | None = Field(default=None, ge=1, le=5)
+    rating: int | None = Field(default=None, ge=0, le=5)
 
 
 class Settings(BaseModel):

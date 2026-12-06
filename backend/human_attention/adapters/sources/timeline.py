@@ -46,7 +46,7 @@ def fetch(source, operation, config, cursor, device, h):
             r["id"],
             "image",
             r.get("title")
-            or (r.get("topic") or "").strip(",").replace(",,", " · ")
+            or (r.get("topic") or "").strip(",").replace(",,", ", ")
             or "A moment outside",
             r.get("srcurl") or "https://gallery.timeline.ink/rand",
             r.get("story") or "",

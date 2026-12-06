@@ -4,10 +4,10 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 
 from .. import config
-from ..adapters.ai.general import chat, validate
+from ..adapters.ai.general import chat
 from ..adapters import tools
 from ..domain.identity import canonical
-from ..domain.pipeline import fresh
+from ..domain.pipeline import fresh, quality_score
 from ..persistence import discovery
 
 
@@ -80,7 +80,7 @@ def discover_once(h):
                 try:
                     url = canonical(candidate["url"])
                     source = available.get(url)
-                    score = validate(candidate)["quality"]
+                    score = quality_score(candidate["quality"])
                     category = candidate["category"]
                     if (
                         not source

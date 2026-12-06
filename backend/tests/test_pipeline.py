@@ -176,15 +176,19 @@ def test_source_failure_backoff_and_collection_transaction(monkeypatch):
 
 @pytest.mark.parametrize("provider", ["openjev", "general"])
 def test_model_contracts_and_errors(monkeypatch, provider):
-    monkeypatch.setenv("AI_PROVIDER", provider)
-    monkeypatch.setenv("AI_BASE_URL", "https://model.example/v1")
-    monkeypatch.setenv("AI_MODEL", "test-model")
+    prefix = "SYSTEM1" if provider == "openjev" else "LLM"
+    monkeypatch.setenv(prefix + "_ENABLED", "true")
+    monkeypatch.setenv(prefix + "_BASE_URL", "https://model.example/v1")
+    monkeypatch.setenv(prefix + "_MODEL", "test-model")
+    monkeypatch.setenv(prefix + "_API_KEY", "fixture-" + provider)
     from human_attention.adapters.ai.tasks import context
+
+    from human_attention.domain.pipeline import analysis_contexts
 
     rows = [
         {
             "item": "one",
-            "context": context(),
+            "context": analysis_contexts(context())[0],
             "input": {"title": "News", "text": "Body", "interests": "AI"},
         }
     ]
@@ -192,6 +196,7 @@ def test_model_contracts_and_errors(monkeypatch, provider):
     def respond(request):
         body = json.loads(request.content)
         assert body["model"] == "test-model" and "tools" not in body
+        assert request.headers["authorization"] == "Bearer fixture-" + provider
         if provider == "openjev":
             assert body["questions"]["quality"]["type"] == "score"
             return httpx.Response(200, json={"answers": {"quality": {"score": 3.6}}})
@@ -209,7 +214,12 @@ def test_model_contracts_and_errors(monkeypatch, provider):
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as h:
-        assert models.analyze(h, rows)["one"]["quality"] == 90
+        result = models.analyze(h, rows)["one"]
+        assert (
+            result["quality"] == 90
+            if provider == "openjev"
+            else result == {"summary": ["Useful news."]}
+        )
     with httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))
     ) as h:
@@ -356,12 +366,12 @@ def test_schedule_timezone_restart_and_dst(monkeypatch):
 
 def test_projects_bypass_ai_and_publish_immediately(monkeypatch):
     only_github()
-    monkeypatch.setenv("AI_PROVIDER", "general")
+    monkeypatch.setenv("LLM_ENABLED", "true")
     monkeypatch.setattr(sources, "fetch", fake_pages)
     collection.authorize("ai", "manual", collection.today())
     drain()
     cards = feed.page()["items"]
-    assert len(cards) == 10 and not any(r["can_analyze"] for r in cards)
+    assert len(cards) == 10 and all(r["can_analyze"] for r in cards)
     assert collection.results("ai")["sources"][0]["pending"] == 0
     assert not evaluation.evaluate_once(None)
 

@@ -62,7 +62,7 @@ def timeline(exclusions, minimum=0, unscored=True):
     with db.connect() as c:
         rows = c.execute(
             f"""SELECT DISTINCT i.collection_day FROM items i JOIN sources s ON s.id=i.source
-            LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+            LEFT JOIN publications p ON p.item=i.id LEFT JOIN item_analysis a ON a.item=i.id
             WHERE {where} ORDER BY i.collection_day DESC NULLS LAST""",
             params,
         ).fetchall()
@@ -117,13 +117,13 @@ def page(cursor, model, exclusions, start_day=None, minimum=0, unscored=True):
             raise ApplicationError(400, "Cursor is ahead of this session")
         rows = c.execute(
             f"""WITH candidates AS (SELECT i.*,a.result,a.state analysis_state,rt.score rating,
-              q.request refresh_id,q.kind trigger,pr.context->>'mode' mode,s.kind source_kind,
+              q.request refresh_id,q.kind trigger,s.kind source_kind,
               row_number() OVER(PARTITION BY i.collection_day,i.source ORDER BY
                 CASE WHEN s.kind IN ('arxiv','github') THEN i.published END DESC NULLS LAST, md5(i.id || %s)) rank
               FROM items i JOIN sources s ON s.id=i.source
-              LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+              LEFT JOIN publications p ON p.item=i.id LEFT JOIN item_analysis a ON a.item=i.id
               LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
-              LEFT JOIN collection_requests q ON q.request=r.request LEFT JOIN pipeline_runs pr ON pr.request=q.request
+              LEFT JOIN collection_requests q ON q.request=r.request
               WHERE {where}
               AND (%s::text IS NULL OR i.collection_day IS NULL OR i.collection_day<=%s::date)
               AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.session=%s AND d.item=i.id))
@@ -193,12 +193,7 @@ def card(row):
         "category": row["data"].get("category")
         or category(row.get("source_kind", row["source"])),
         "legacy": legacy,
-        "can_analyze": config.get("AI_PROVIDER", "off") == "general"
-        and not legacy
-        and row.get("trigger") == "manual"
-        and row.get("mode") == "general"
-        and row.get("analysis_state") is None
-        and category(row.get("source_kind", row["source"])) in ("news", "literature"),
+        "can_analyze": config.ai_module("general")["mode"] == "general",
         "collection_day": str(row["collection_day"]) if row["collection_day"] else None,
         "batch": row["batch"],
         "refresh_id": row.get("refresh_id"),
@@ -209,10 +204,10 @@ def card(row):
 def annotations(c, ids=None, since=None, saved=False, exclusions=([], "(?!)")):
     rows = c.execute(
         """SELECT i.*,a.result,a.state analysis_state,rt.score rating,q.request refresh_id,q.kind trigger,
-          pr.context->>'mode' mode,s.kind source_kind FROM items i JOIN sources s ON s.id=i.source
-          LEFT JOIN publications p ON p.item=i.id LEFT JOIN analysis_jobs a ON a.item=i.id
+          s.kind source_kind FROM items i JOIN sources s ON s.id=i.source
+          LEFT JOIN publications p ON p.item=i.id LEFT JOIN item_analysis a ON a.item=i.id
           LEFT JOIN ratings rt ON rt.item=i.id LEFT JOIN collection_runs r ON r.id=i.batch
-          LEFT JOIN collection_requests q ON q.request=r.request LEFT JOIN pipeline_runs pr ON pr.request=q.request
+          LEFT JOIN collection_requests q ON q.request=r.request
           WHERE (%s::text[] IS NULL OR i.id=ANY(%s)) AND (NOT %s OR i.saved)
           AND (%s OR ((s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)))
           AND (%s OR s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)

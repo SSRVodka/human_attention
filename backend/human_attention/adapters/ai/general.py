@@ -1,5 +1,5 @@
 import json
-import math
+from .tasks import credential
 from ... import config
 
 
@@ -14,8 +14,8 @@ def chat(h, context, messages, tools=None):
     else:
         payload["response_format"] = {"type": "json_object"}
     headers = (
-        {"Authorization": "Bearer " + config.get("AI_API_KEY")}
-        if config.get("AI_API_KEY")
+        {"Authorization": "Bearer " + credential(context)}
+        if credential(context)
         else {}
     )
     response = h.post(
@@ -29,18 +29,12 @@ def chat(h, context, messages, tools=None):
 
 
 def validate(raw):
-    quality = float(raw["quality"])
-    sentences = raw.get("summary", [])
-    if (
-        not math.isfinite(quality)
-        or not 0 <= quality <= 100
-        or not isinstance(sentences, list)
-        or len(sentences) > 5
-    ):
-        raise ValueError("Invalid quality or summary")
-    if any(not isinstance(v, str) or len(v) > 1000 for v in sentences):
+    sentences = raw["summary"]
+    if not isinstance(sentences, list) or len(sentences) > 5:
+        raise ValueError("Summary must contain at most five sentences")
+    if any(not isinstance(v, str) or not v.strip() or len(v) > 1000 for v in sentences):
         raise ValueError("Invalid summary sentence")
-    return {"quality": quality, "summary": sentences}
+    return {"summary": sentences}
 
 
 def analyze(h, rows):

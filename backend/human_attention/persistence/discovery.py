@@ -13,14 +13,17 @@ def claim():
           ORDER BY q.day,d.request LIMIT 1 FOR UPDATE OF d""").fetchone()
         if not row:
             return None
+        row["context"] = {**row["context"], **row["context"]["modules"]["summary"]}
         row["lease"] = str(uuid4())
         c.execute(
             "UPDATE discovery_jobs SET lease=%s,lease_until=now()+interval '300 seconds' WHERE request=%s",
             (row["lease"], row["request"]),
         )
         row["seeds"] = c.execute(
-            """SELECT i.data,a.result,s.config FROM items i JOIN analysis_jobs a ON a.item=i.id
-          JOIN sources s ON s.id=i.source WHERE a.request=%s AND a.state='complete' LIMIT 20""",
+            """SELECT i.data,COALESCE(a.result,'{}'::jsonb) result,s.config FROM items i
+          JOIN collection_runs r ON r.id=i.batch JOIN sources s ON s.id=i.source
+          LEFT JOIN item_analysis a ON a.item=i.id
+          WHERE r.request=%s ORDER BY i.id LIMIT 20""",
             (row["request"],),
         ).fetchall()
         row["kinds"] = [
@@ -74,8 +77,8 @@ def finish(row, transcript, evidence, items=None, error=None):
                         (item["id"],),
                     )
                     c.execute(
-                        """INSERT INTO analysis_jobs(item,request,context,input,state,result,deadline)
-                      VALUES(%s,%s,%s,%s,'complete',%s,%s)""",
+                        """INSERT INTO analysis_jobs(item,task,request,context,input,state,result,deadline)
+                      VALUES(%s,'discovery',%s,%s,%s,'complete',%s,%s)""",
                         (
                             item["id"],
                             row["request"],
@@ -83,7 +86,7 @@ def finish(row, transcript, evidence, items=None, error=None):
                             Jsonb(item),
                             Jsonb(
                                 {
-                                    "quality": item.pop("quality"),
+                                    "recommended": True,
                                     "summary": [],
                                     "task": "discovery",
                                 }

@@ -152,12 +152,10 @@ class _SubscriptionPreferencesState extends State<SubscriptionPreferences> {
                 maxLines: 2,
                 decoration: const InputDecoration(
                   labelText: 'AI interests (optional)',
-                  helperText: 'Used for AI filtering after collection.',
+                  helperText: 'Guides AI scores and summaries.',
                 ),
               ),
-              const Text(
-                'Collection starts on your next manual refresh or scheduled pull.',
-              ),
+              const Text('Starts with the next refresh.'),
             ],
           ),
         ),

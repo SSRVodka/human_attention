@@ -95,10 +95,12 @@ class ContentCard extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
-                    if (row.relevance != null) ...[
+                    if (row.recommended || row.relevance != null) ...[
                       if (repo) const SizedBox(width: 8),
                       Text(
-                        'Quality ${row.relevance!.round()}/100',
+                        row.recommended
+                            ? 'AI Recommended'
+                            : 'Quality ${row.relevance!.round()}/100',
                         style: TextStyle(fontSize: 11, color: colors.primary),
                       ),
                     ],
@@ -122,25 +124,12 @@ class ContentCard extends StatelessWidget {
                 if (row.text.isNotEmpty || row.summary.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: repo || image
-                        ? Text(
-                            row.text,
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.onSurfaceVariant,
-                              height: 1.6,
-                              fontSize: 14,
-                            ),
-                          )
-                        : ExpandableAbstract(
-                            text: literature || row.summary.isEmpty
-                                ? row.text
-                                : row.summary,
-                            label: literature ? 'abstract' : 'summary',
-                          ),
+                    child: ExpandableAbstract(
+                      text: row.text,
+                      label: literature ? 'abstract' : 'description',
+                    ),
                   ),
-                if (literature && row.summary.isNotEmpty) ...[
+                if (row.summary.isNotEmpty) ...[
                   const Divider(),
                   ExpandableAbstract(text: row.summary, label: 'summary'),
                 ],
@@ -158,7 +147,7 @@ class ContentCard extends StatelessWidget {
                             [
                               if (row.language.isNotEmpty) row.language,
                               row.author,
-                            ].where((value) => value.isNotEmpty).join(' · '),
+                            ].where((value) => value.isNotEmpty).join(', '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -225,8 +214,8 @@ class ContentCard extends StatelessWidget {
                         IconButton(
                           color: colors.onSurfaceVariant,
                           tooltip: row.analysisState == 'pending'
-                              ? 'Analysis in progress'
-                              : 'Analyze with AI',
+                              ? 'Generating summary'
+                              : 'AI Summary',
                           onPressed: row.analysisState == 'pending'
                               ? null
                               : onAnalyze,
@@ -250,7 +239,7 @@ class ContentCard extends StatelessWidget {
                           size: 20,
                         ),
                         itemBuilder: (_) => [
-                          for (var n = 1; n <= 5; n++)
+                          for (var n = 0; n <= 5; n++)
                             PopupMenuItem(value: n, child: Text('$n / 5')),
                         ],
                       ),
@@ -295,26 +284,42 @@ class ExpandableAbstract extends StatefulWidget {
 class _ExpandableAbstractState extends State<ExpandableAbstract> {
   bool expanded = false;
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: () => setState(() => expanded = !expanded),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          widget.text,
-          maxLines: expanded ? null : 5,
-          overflow: expanded ? null : TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            height: 1.6,
-            fontSize: 14,
-          ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final style = TextStyle(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        height: 1.6,
+        fontSize: 14,
+      );
+      final painter = TextPainter(
+        text: TextSpan(text: widget.text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 5,
+      )..layout(maxWidth: constraints.maxWidth);
+      final overflows = painter.didExceedMaxLines;
+      painter.dispose();
+      return InkWell(
+        onTap: overflows ? () => setState(() => expanded = !expanded) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.text,
+              maxLines: expanded ? null : 5,
+              overflow: expanded ? null : TextOverflow.ellipsis,
+              style: style,
+            ),
+            if (overflows)
+              Text(
+                expanded
+                    ? 'Collapse ${widget.label}'
+                    : 'Expand ${widget.label}',
+                style: const TextStyle(fontSize: 11),
+              ),
+          ],
         ),
-        Text(
-          expanded ? 'Collapse ${widget.label}' : 'Expand ${widget.label}',
-          style: const TextStyle(fontSize: 11),
-        ),
-      ],
-    ),
+      );
+    },
   );
 }

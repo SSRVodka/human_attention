@@ -14,7 +14,8 @@ from human_attention.persistence import database as db, pipeline
 
 
 def setup(monkeypatch, kind="rss", mode="off", count=3, stamps=None):
-    monkeypatch.setenv("AI_PROVIDER", mode)
+    monkeypatch.setenv("SYSTEM1_ENABLED", str(mode == "openjev"))
+    monkeypatch.setenv("LLM_ENABLED", str(mode == "general"))
     monkeypatch.setenv("AI_SEARCH_CALLS", "0")
     client = TestClient(app)
     if kind == "rss":
@@ -88,7 +89,7 @@ def test_publication_matrix(monkeypatch, mode, kind, trigger):
     cards = feed.page()["items"]
     assert len(cards) == 3 and all(r["text"] == "Original abstract" for r in cards)
     assert not pipeline.activity()["busy"]
-    if needs:
+    if needs and mode == "openjev":
         assert all(
             r["evaluation"]["quality"] == 12 for r in cards
         )  # No server score filtering.
@@ -168,11 +169,11 @@ def test_manual_analysis_busy_atomic_ack_midnight_and_reference_rating(monkeypat
         None
     )  # Already started work completes after rollover.
     result = feed.updates(since)["items"][0]
-    assert result["id"] == card["id"] and result["legacy"] and not result["can_analyze"]
+    assert result["id"] == card["id"] and result["legacy"] and result["can_analyze"]
     assert client.patch("/items/" + card["id"], json={"rating": 4}).status_code == 200
     exported = json.loads(client.get("/ratings/export").text.strip())
     assert exported["score"] == 4 and exported["content"]["title"] == "Item 0"
-    assert exported["result"]["quality"] == 75
+    assert exported["analysis"]["summary"]["result"]["summary"] == ["Summary."]
 
 
 def test_partial_batch_retries_and_deadline_release(monkeypatch):
@@ -207,7 +208,8 @@ def test_stale_analysis_lease_and_config_snapshot(monkeypatch):
     collection.authorize("run", "scheduled", collection.today())
     drain()
     first = pipeline.claim_analysis()
-    monkeypatch.setenv("AI_PROVIDER", "openjev")
+    monkeypatch.setenv("SYSTEM1_ENABLED", "true")
+    monkeypatch.setenv("LLM_ENABLED", "false")
     with db.connect() as c:
         c.execute("UPDATE analysis_jobs SET lease_until=now()-interval '1 second'")
     second = pipeline.claim_analysis()
@@ -217,7 +219,7 @@ def test_stale_analysis_lease_and_config_snapshot(monkeypatch):
     pipeline.finish_analysis(
         second, {second[0]["item"]: {"quality": 20, "summary": []}}, None
     )
-    assert feed.page()["items"][0]["evaluation"]["quality"] == 20
+    assert feed.page()["items"][0]["evaluation"]["summary"] == []
 
 
 def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
@@ -296,6 +298,11 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     assert len(calls) == 2
     cards = feed.page()["items"]
     assert len(cards) == 2 and any(r["title"] == "Evidence title" for r in cards)
+    recommended = next(r for r in cards if r["title"] == "Evidence title")
+    assert (
+        recommended["evaluation"]["recommended"]
+        and "quality" not in recommended["evaluation"]
+    )
     assert not pipeline.activity()["busy"]
     with db.connect() as c:
         assert c.execute("SELECT calls FROM discovery_jobs").fetchone()["calls"] == 1
@@ -309,7 +316,9 @@ def test_skills_scoped_and_partial_result_validation(monkeypatch):
     )
     assert set(tasks.context()["tasks"]["quality"]) == {"prompt"}
     with pytest.raises(ValueError):
-        general.validate({"quality": 120})
+        from human_attention.domain.pipeline import quality_score
+
+        quality_score(120)
     with pytest.raises(ValueError):
         general.validate({"quality": 80, "summary": ["Sentence."] * 6})
 
@@ -363,3 +372,97 @@ def test_mcp_allowlist_credentials_and_evidence(monkeypatch):
         }
     )
     assert rows[0]["url"] == "https://example.org/article"
+
+
+@pytest.mark.parametrize("trigger", ["scheduled", "manual"])
+def test_independent_modules_parallel_results_and_regeneration(monkeypatch, trigger):
+    from threading import Barrier
+
+    client, _ = setup(monkeypatch, mode="general", count=1)
+    monkeypatch.setenv("SYSTEM1_ENABLED", "true")
+    collection.authorize("both", trigger, collection.today())
+    drain()
+    with db.connect() as c:
+        tasks_present = {r["task"] for r in c.execute("SELECT task FROM analysis_jobs")}
+    assert tasks_present == (
+        {"quality", "summary"} if trigger == "scheduled" else {"quality"}
+    )
+    barrier = Barrier(2) if trigger == "scheduled" else None
+
+    def analyze(h, rows):
+        if barrier:
+            barrier.wait(timeout=5)
+        return {
+            r["item"]: (
+                {"quality": 85}
+                if r["task"] == "quality"
+                else {"summary": ["First summary."]}
+            )
+            for r in rows
+        }
+
+    monkeypatch.setattr(ai, "analyze", analyze)
+    with ThreadPoolExecutor(2) as pool:
+        list(
+            pool.map(
+                lambda task: evaluation.evaluate_once(None, task),
+                ("quality", "summary"),
+            )
+        )
+    card = feed.page()["items"][0]
+    assert card["evaluation"]["quality"] == 85
+    assert card["evaluation"].get("summary") == (
+        ["First summary."] if trigger == "scheduled" else None
+    )
+    with db.connect() as c:
+        c.execute("UPDATE items SET collection_day=collection_day-2,saved=true")
+    assert feed.saved()["items"][0]["can_analyze"]
+    for result in ({"summary": ["Replacement."]}, {"summary": []}, None):
+        with ThreadPoolExecutor(2) as pool:
+            replies = list(pool.map(lambda _: evaluation.request(card["id"]), range(2)))
+        assert all(r["state"] == "pending" for r in replies)
+        monkeypatch.setattr(
+            ai,
+            "analyze",
+            lambda h, rows: {r["item"]: result for r in rows} if result else {},
+        )
+        for _ in range(3):
+            evaluation.evaluate_once(None, "summary")
+            with db.connect() as c:
+                c.execute("UPDATE analysis_jobs SET due=now()")
+        value = feed.saved()["items"][0]["evaluation"]
+        assert value["quality"] == 85 and value["summary"] == ["Replacement."]
+    assert client.patch("/items/" + card["id"], json={"rating": 0}).status_code == 200
+    exported = [
+        json.loads(line) for line in client.get("/ratings/export").text.splitlines()
+    ]
+    assert len(exported) == 1 and exported[0]["score"] == 0
+    assert set(exported[0]["analysis"]) == {"quality", "summary"}
+    monkeypatch.setattr(
+        ai, "analyze", lambda *args: pytest.fail("Duplicate invoked AI")
+    )
+    assert collection.authorize("duplicates", "manual", collection.today())["accepted"]
+    drain()
+    assert not evaluation.evaluate_once(None)
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) n FROM discovery_jobs").fetchone()["n"] == 0
+        assert c.execute("SELECT count(*) n FROM analysis_jobs").fetchone()["n"] == 2
+        assert (
+            c.execute(
+                "SELECT collected FROM collection_runs WHERE request='duplicates'"
+            ).fetchone()["collected"]
+            == 0
+        )
+
+
+def test_summary_on_historical_project_and_image(monkeypatch):
+    from test_pipeline import seed
+
+    seed(6)
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    for item in ("github:0", "wallpaper:2"):
+        assert evaluation.request(item)["state"] == "pending"
+    rows = pipeline.claim_analysis("summary")
+    assert {r["item"] for r in rows} == {"github:0", "wallpaper:2"}
+    pipeline.finish_analysis(rows, {r["item"]: {"summary": []} for r in rows}, None)
+    assert all(r["can_analyze"] for r in feed.page()["items"])

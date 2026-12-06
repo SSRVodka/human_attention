@@ -122,7 +122,7 @@ class _SourcePreferencesState extends State<SourcePreferences> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('GitHub Trending'),
                   subtitle: const Text(
-                    'Trending first; topics fill the remaining shared quota.',
+                    'Fetch trending first, then topic matches within the same limit.',
                   ),
                   value: trending,
                   onChanged: (value) => setState(() => trending = value),

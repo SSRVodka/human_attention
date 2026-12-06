@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import time
 from datetime import datetime, timezone
@@ -17,15 +18,23 @@ def main():
     parser.add_argument("--role", choices=["collection", "ai"], default="collection")
     role = parser.parse_args().role
     previous = datetime.now(timezone.utc)
+    if role == "ai":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(ai_loop, ("quality", "summary")))
+        return
     with sources.client() as h:
         while True:
             now = datetime.now(timezone.utc)
-            if role == "collection":
-                collection.schedule(previous, now)
-                previous = now
-                worked = collection.collect_once(h)
-            else:
-                worked = evaluation.evaluate_once(h)
+            collection.schedule(previous, now)
+            previous = now
+            worked = collection.collect_once(h)
+            time.sleep(3 if worked else 5)
+
+
+def ai_loop(task):
+    with sources.client() as h:
+        while True:
+            worked = evaluation.evaluate_once(h, task)
             time.sleep(3 if worked else 5)
 
 

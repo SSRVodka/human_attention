@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/models.dart';
+
 class StatusBadge extends StatelessWidget {
   const StatusBadge({super.key, required this.ai, required this.phase});
 
@@ -37,7 +39,7 @@ class StatusBadge extends StatelessWidget {
     final foreground = emphasized
         ? colors.onPrimaryContainer
         : colors.onSurfaceVariant;
-    final details = 'AI: ${ai ?? 'status pending'}\nActivity: $phase';
+    final details = '${aiDescription(ai)}\nActivity: $phase';
     return Tooltip(
       message: details,
       child: Semantics(

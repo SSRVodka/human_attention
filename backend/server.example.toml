@@ -9,10 +9,15 @@ COLLECTION_TIMES = "09:00,18:00"
 INITIAL_DAILY_PROVIDER_LIMIT = 100
 INITIAL_MANUAL_PROVIDER_BATCH = 10
 INITIAL_SUBSCRIPTION_WEIGHT = 1
-AI_PROVIDER = "off"
-AI_MODEL = ""
-AI_BASE_URL = ""
-AI_API_KEY = ""
+# Independent modules. Endpoints include /v1; credentials stay on the server.
+SYSTEM1_ENABLED = false
+SYSTEM1_MODEL = ""
+SYSTEM1_BASE_URL = ""
+SYSTEM1_API_KEY = ""
+LLM_ENABLED = false
+LLM_MODEL = ""
+LLM_BASE_URL = ""
+LLM_API_KEY = ""
 AI_INPUT_CHARS = 6000
 GITHUB_TOKEN = ""
 # Required for X. Configure locally; Apify actor runs can incur charges.

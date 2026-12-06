@@ -70,6 +70,7 @@ void main() {
                 row: FeedItem.fromJson({
                   'source_kind': 'google_news',
                   'source_name': 'Private topic',
+                  'evaluation': {'recommended': true},
                   'kind': 'article',
                   'title': 'Headline',
                   'image': 'https://source.example/photo.jpg',
@@ -88,6 +89,7 @@ void main() {
       );
       expect(find.text('Google News'), findsOneWidget);
       expect(find.text('Private topic'), findsNothing);
+      expect(find.text('AI Recommended'), findsOneWidget);
       expect(
         tester.widget<LazyPreview>(find.byType(LazyPreview)).url,
         'http://localhost/items/news/thumbnail',
@@ -155,6 +157,7 @@ void main() {
                 child: ContentCard(
                   row: FeedItem.fromJson({
                     'id': 'paper',
+                    'can_analyze': true,
                     'source': 'arxiv',
                     'category': 'literature',
                     'author': 'A very long author name, ' * 20,
@@ -184,9 +187,11 @@ void main() {
       expect(find.byTooltip('Less like this'), findsNothing);
       final rate = find.byTooltip('Rate usefulness');
       final save = find.byTooltip('Save');
+      final openRect = tester.getRect(find.text('Open source'));
+      final rateRect = tester.getRect(rate);
       expect(
-        tester.getRect(rate).left,
-        greaterThan(tester.getRect(find.text('Open source')).right),
+        rateRect.left > openRect.right || rateRect.top > openRect.bottom,
+        isTrue,
       );
       expect(
         tester.getRect(save).right,
@@ -203,6 +208,8 @@ void main() {
       );
 
       expect(find.text('AI summary.'), findsOneWidget);
+      expect(find.text('Expand summary'), findsNothing);
+      expect(find.byTooltip('AI Summary'), findsOneWidget);
       expect(find.text('Quality 80/100'), findsOneWidget);
       final quality = find.text('Quality 80/100');
       final header = find
@@ -227,9 +234,9 @@ void main() {
       await tester.ensureVisible(find.byTooltip('Rate usefulness'));
       await tester.tap(find.byTooltip('Rate usefulness'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('4 / 5'));
+      await tester.tap(find.text('0 / 5'));
       await tester.pumpAndSettle();
-      expect(rating, 4);
+      expect(rating, 0);
       expect(tester.takeException(), isNull);
     },
   );
@@ -312,7 +319,9 @@ void main() {
         ),
       );
       expect(tester.widget<Text>(find.text(text)).maxLines, 5);
-      await tester.tap(find.text('Expand summary'));
+      await tester.tap(
+        find.text(analyzed ? 'Expand summary' : 'Expand description'),
+      );
       await tester.pump();
       expect(tester.widget<Text>(find.text(text)).maxLines, isNull);
       await tester.tapAt(

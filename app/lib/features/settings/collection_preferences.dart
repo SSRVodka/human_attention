@@ -59,7 +59,7 @@ class _CollectionPreferencesState extends State<CollectionPreferences> {
           (sum, s) => sum + (int.tryParse(weights[s.id]!.text) ?? 0),
         );
     return AlertDialog(
-      title: const Text('Collection limits and shares'),
+      title: const Text('Collection settings'),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -70,16 +70,22 @@ class _CollectionPreferencesState extends State<CollectionPreferences> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Shared by all devices. Changes apply to subsequent runs.',
+                  'Shared across your devices. Applies to the next refresh.',
                 ),
-                number(daily, 'Scheduled daily limit'),
-                number(manual, 'Additional items per manual refresh'),
+                number(daily, 'Daily limit'),
+                number(manual, 'Per manual refresh'),
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text(
-                    'Manual refreshes do not count toward the daily limit. Subscription weights divide this provider’s allowance.',
-                  ),
+                  child: Text('Manual refreshes are extra.'),
                 ),
+                if (widget.budget.subscriptions.isNotEmpty) ...[
+                  const Text('Subscription weights'),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Weight 2 gets twice the share of weight 1, when enough content is available.',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 for (final sub in widget.budget.subscriptions)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),

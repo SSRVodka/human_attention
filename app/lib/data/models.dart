@@ -1,3 +1,15 @@
+String aiDescription(String? identity) {
+  if (identity == null) return 'Connecting';
+  final modules = {
+    for (final entry in identity.split(', '))
+      if (entry.contains(':'))
+        entry.substring(0, entry.indexOf(':')): entry.substring(
+          entry.indexOf(':') + 1,
+        ),
+  };
+  return 'Scoring: ${modules['openjev'] ?? 'off'}\nSummaries: ${modules['general'] ?? 'off'}';
+}
+
 class FeedItem {
   FeedItem.fromJson(Map<String, dynamic> json)
     : id = json['id'] as String? ?? '',
@@ -24,6 +36,7 @@ class FeedItem {
       height = (json['height'] as num?)?.toDouble() ?? 9,
       stars = (json['stars'] as num?)?.toInt() ?? 0,
       relevance = (json['evaluation']?['quality'] as num?)?.toDouble(),
+      recommended = json['evaluation']?['recommended'] == true,
       summary = (json['evaluation']?['summary'] as List? ?? []).join(' '),
       category = json['category'] ?? '',
       analysisState = json['analysis_state'],
@@ -58,6 +71,7 @@ class FeedItem {
   final int stars;
   final double? relevance;
   final String summary, category;
+  final bool recommended;
   String? analysisState;
   bool canAnalyze;
   int? rating;
@@ -147,7 +161,7 @@ class RefreshResult {
       summary = (json['sources'] as List? ?? [])
           .map(
             (s) =>
-                "${s['source']}: ${s['collected']} collected, ${s['pending']} pending, ${s['filtered']} filtered · ${s['state']}",
+                "${s['source']}: ${s['collected']} collected, ${s['pending']} pending, ${s['filtered']} filtered. ${s['state']}",
           )
           .join('\n');
   final bool done, accepted;

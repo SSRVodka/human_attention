@@ -146,19 +146,14 @@ class FeedController extends ChangeNotifier {
       phase = page.phase;
       final incoming = {for (final row in page.items) row.id: row};
       final hasUpdates = items.any((r) => incoming.containsKey(r.id));
-      final expired = items.any(
-        (r) => r.canAnalyze && page.day != null && r.collectionDay != page.day,
-      );
-      if (added.isEmpty && !hasUpdates && !expired) {
+      final savedUpdates = saved.any((r) => incoming.containsKey(r.id));
+      if (added.isEmpty && !hasUpdates && !savedUpdates) {
         if (phaseChanged) changed();
         return;
       }
       beforePrepend?.call();
       for (var i = 0; i < items.length; i++) {
         items[i] = incoming[items[i].id] ?? items[i];
-        if (page.day != null && items[i].collectionDay != page.day) {
-          items[i].canAnalyze = false;
-        }
       }
       for (var i = 0; i < saved.length; i++) {
         saved[i] = incoming[saved[i].id] ?? saved[i];
@@ -192,7 +187,7 @@ class FeedController extends ChangeNotifier {
       refreshId = null;
       return result.accepted
           ? 'Refresh accepted'
-          : 'Already updating · ${result.phase}';
+          : 'Already updating: ${result.phase}';
     } catch (_) {
       return 'Collection status unavailable. Refresh to retry the same request.';
     } finally {
@@ -207,7 +202,6 @@ class FeedController extends ChangeNotifier {
     changed();
     try {
       await repository.analyze(item.id);
-      item.canAnalyze = false;
       phase = 'analyzing';
     } catch (_) {
       item.analysisState = null;

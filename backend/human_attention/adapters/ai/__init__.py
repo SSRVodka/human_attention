@@ -1,10 +1,14 @@
-from ... import config
 from . import general, openjev
 
 
 def identity():
-    provider = config.get("AI_PROVIDER", "off")
-    return "off" if provider == "off" else provider + ":" + config.get("AI_MODEL", "")
+    from ...config import ai_module
+
+    active = [ai_module(mode) for mode in ("openjev", "general")]
+    return (
+        ", ".join(m["mode"] + ":" + m["model"] for m in active if m["mode"] != "off")
+        or "off"
+    )
 
 
 def analyze(h, rows):

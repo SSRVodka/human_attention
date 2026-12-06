@@ -40,10 +40,7 @@ void main() {
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.textContaining('75.0% share'), findsOneWidget);
-    expect(
-      find.textContaining('do not count toward the daily limit'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Manual refreshes are extra.'), findsOneWidget);
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(2), '0');
     await tester.tap(find.text('Save'));
@@ -67,11 +64,22 @@ void main() {
     (tester) async {
       for (final brightness in Brightness.values) {
         for (final state in [
-          (null, 'idle', 'Connecting'),
-          ('off', 'idle', 'AI off'),
-          ('openjev:laya', 'idle', 'AI on'),
-          ('off', 'collecting', 'Collecting'),
-          ('openjev:laya', 'analyzing', 'Analyzing'),
+          (null, 'idle', 'Connecting', 'Connecting'),
+          ('off', 'idle', 'AI off', 'Scoring: off\nSummaries: off'),
+          ('openjev:laya', 'idle', 'AI on', 'Scoring: laya\nSummaries: off'),
+          ('off', 'collecting', 'Collecting', 'Scoring: off\nSummaries: off'),
+          (
+            'openjev:laya',
+            'analyzing',
+            'Analyzing',
+            'Scoring: laya\nSummaries: off',
+          ),
+          (
+            'openjev:laya, general:example',
+            'idle',
+            'AI on',
+            'Scoring: laya\nSummaries: example',
+          ),
         ]) {
           await tester.pumpWidget(
             MaterialApp(
@@ -91,9 +99,7 @@ void main() {
                 : lessThanOrEqualTo(120),
           );
           expect(
-            find.byTooltip(
-              'AI: ${state.$1 ?? 'status pending'}\nActivity: ${state.$2}',
-            ),
+            find.byTooltip('${state.$4}\nActivity: ${state.$2}'),
             findsOneWidget,
           );
           expect(tester.takeException(), isNull);

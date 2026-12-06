@@ -136,7 +136,7 @@ void main() {
     expect(repository.analyses, 1);
     repository.day = '2026-12-06';
     await controller.checkUpdates();
-    expect(controller.items.every((r) => !r.canAnalyze), true);
+    expect(controller.items.every((r) => r.canAnalyze), true);
     controller.dispose();
     repository.dispose();
   });

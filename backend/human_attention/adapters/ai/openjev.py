@@ -1,5 +1,5 @@
-from ... import config
-from .general import validate
+from .tasks import credential
+from ...domain.pipeline import quality_score
 
 
 def analyze(h, rows):
@@ -27,8 +27,8 @@ def analyze(h, rows):
         },
     }
     headers = (
-        {"Authorization": "Bearer " + config.get("AI_API_KEY")}
-        if config.get("AI_API_KEY")
+        {"Authorization": "Bearer " + credential(context)}
+        if credential(context)
         else {}
     )
     response = h.post(
@@ -41,7 +41,7 @@ def analyze(h, rows):
     raw = response.json()["answers"]["quality"]
     return {
         row["item"]: {
-            **validate({"quality": float(raw["score"]) * 25}),
+            "quality": quality_score(float(raw["score"]) * 25),
             "provider_result": raw,
         }
     }

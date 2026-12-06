@@ -122,7 +122,7 @@ def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
     a = subscribe(client, "A", "https://a.example/feed", topics="AI")
     subscribe(client, "B", "https://b.example/feed", topics="Gardening")
     rss_only()
-    monkeypatch.setenv("AI_PROVIDER", "general")
+    monkeypatch.setenv("LLM_ENABLED", "true")
     url = ["https://article.example/story?utm_source=feed"]
 
     def fetch(source, cursor, h):
@@ -157,7 +157,7 @@ def test_shared_identity_urls_feedback_and_ai_contexts(monkeypatch):
         ]
     client.delete("/subscriptions/" + a)
     assert len(feed.page()["items"]) == 1  # Low quality remains visible by default.
-    monkeypatch.setenv("AI_PROVIDER", "off")
+    monkeypatch.setenv("LLM_ENABLED", "false")
     assert feed.page()["items"][0]["id"] == key
     db.initialize()
     assert client.get("/saved").json()["items"][0]["id"] == key
