@@ -9,3 +9,7 @@ server.local.toml
 /docs/stage*/
 /AGENTS.md
 /DESIGN.md
+/ref.png
+/figures/render_mockup.py
+/figures/Screenshot_*.png
+/figures/phone-*.jpg
