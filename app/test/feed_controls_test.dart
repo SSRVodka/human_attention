@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/data/api.dart';
@@ -28,7 +29,9 @@ class StoredFeed extends Api {
     requests.add(path);
     if (path.startsWith('/timeline')) {
       return {
-        'days': itemsPerDay == null
+        'days': count == 0
+            ? <String>[]
+            : itemsPerDay == null
             ? ['2026-12-05']
             : [
                 for (var i = 0; i < count; i += itemsPerDay!)
@@ -115,6 +118,50 @@ class SavedFeed extends StoredFeed {
 }
 
 void main() {
+  for (final width in [320.0, 360.0, 412.0, 1200.0]) {
+    for (final scale in [1.0, 1.5]) {
+      testWidgets('header fits at width $width and text scale $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        SharedPreferences.setMockInitialValues({});
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: FeedScreen(api: StoredFeed(0)),
+          ),
+        );
+        // Check both the initial connecting badge and the loaded status.
+        for (var pass = 0; pass < 2; pass++) {
+          expect(tester.takeException(), isNull);
+          for (final title in ['human attention', 'attention']) {
+            final found = find.text(title);
+            if (found.evaluate().isNotEmpty) {
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(of: found, matching: find.byType(RichText)),
+              );
+              expect(paragraph.didExceedMaxLines, isFalse);
+            }
+          }
+          expect(find.byTooltip('Filter quality'), findsOneWidget);
+          expect(find.byTooltip('Refresh'), findsOneWidget);
+          if (width == 1200) {
+            expect(find.text('human attention'), findsOneWidget);
+          }
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
   testWidgets(
     'timeline scrolls to unloaded dates and preserves newer content above',
     (tester) async {

@@ -263,16 +263,37 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       children: [
                         Icon(Icons.blur_on, color: colors.primary),
                         const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            'human attention',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -.6,
-                            ),
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final style = DefaultTextStyle.of(context).style
+                                  .merge(
+                                    const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -.6,
+                                    ),
+                                  );
+                              for (final title in [
+                                'human attention',
+                                'attention',
+                              ]) {
+                                final painter = TextPainter(
+                                  text: TextSpan(text: title, style: style),
+                                  textDirection: Directionality.of(context),
+                                  textScaler: MediaQuery.textScalerOf(context),
+                                  locale: Localizations.localeOf(context),
+                                  maxLines: 1,
+                                )..layout();
+                                final fits =
+                                    painter.width <= constraints.maxWidth;
+                                painter.dispose();
+                                if (fits) {
+                                  return Text(title, maxLines: 1, style: style);
+                                }
+                              }
+                              return const SizedBox.shrink();
+                            },
                           ),
                         ),
                         StatusBadge(ai: status?.ai, phase: controller.phase),
