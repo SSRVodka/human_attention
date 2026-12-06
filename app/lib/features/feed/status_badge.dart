@@ -43,8 +43,8 @@ class StatusBadge extends StatelessWidget {
       child: Semantics(
         label: details,
         child: Container(
-          width: 116,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          constraints: const BoxConstraints(maxWidth: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: emphasized
                 ? colors.primaryContainer
@@ -53,10 +53,11 @@ class StatusBadge extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15, color: foreground),
-              const SizedBox(width: 7),
+              Icon(icon, size: 14, color: foreground),
+              const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   label,
