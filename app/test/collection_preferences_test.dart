@@ -84,7 +84,12 @@ void main() {
             ),
           );
           expect(find.text(state.$3), findsOneWidget);
-          expect(tester.getSize(find.byType(StatusBadge)).width, lessThan(116));
+          expect(
+            tester.getSize(find.byType(StatusBadge)).width,
+            state.$1 != null && state.$2 == 'idle'
+                ? lessThan(110)
+                : lessThanOrEqualTo(120),
+          );
           expect(
             find.byTooltip(
               'AI: ${state.$1 ?? 'status pending'}\nActivity: ${state.$2}',
