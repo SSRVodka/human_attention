@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
@@ -217,11 +218,28 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> openSearch() async {
+    if (tab == 2 || ModalRoute.of(context)?.isCurrent != true) return;
+    await showSearchPanel(
+      context,
+      repository,
+      controller.filters,
+      tab == 1,
+      open,
+      debounce: status?.searchDebounce ?? defaultSearchDebounce,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final wide = MediaQuery.sizeOf(context).width > 800;
-    return Scaffold(
+    final desktop = const {
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+    }.contains(Theme.of(context).platform);
+    final scaffold = Scaffold(
       body: SafeArea(
         child: Row(
           children: [
@@ -357,16 +375,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                           IconButton(
                             tooltip: 'Search',
                             icon: const Icon(Icons.search),
-                            onPressed: () => showSearchPanel(
-                              context,
-                              repository,
-                              controller.filters,
-                              tab == 1,
-                              open,
-                              debounce:
-                                  status?.searchDebounce ??
-                                  defaultSearchDebounce,
-                            ),
+                            onPressed: openSearch,
                           ),
                           IconButton(
                             tooltip: 'Filters',
@@ -516,6 +525,14 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                 ),
               ],
             ),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        if (desktop && tab != 2)
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              openSearch,
+      },
+      child: Focus(autofocus: desktop, child: scaffold),
     );
   }
 

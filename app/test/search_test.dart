@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:human_attention/data/api.dart';
 import 'package:human_attention/data/models.dart';
@@ -42,6 +43,116 @@ Map<String, dynamic> result(String title) => {
 };
 
 void main() {
+  for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+    for (final width in [360.0, 1200.0]) {
+      testWidgets('Ctrl+F respects focus and scope on $platform at $width', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(platform: platform),
+            home: FeedScreen(api: StoredFeed(100)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> shortcut() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(find.byTooltip('Filters'));
+        await tester.pumpAndSettle();
+        await shortcut();
+        expect(find.byType(SearchPanel), findsNothing);
+        await tester.tap(find.widgetWithText(FilterChip, 'GitHub'));
+        await tester.ensureVisible(find.text('Apply'));
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        final scroll = tester
+            .widget<CustomScrollView>(find.byType(CustomScrollView))
+            .controller!;
+        scroll.jumpTo(1000);
+        await tester.pumpAndSettle();
+        final offset = scroll.offset;
+        await shortcut();
+        expect(find.byType(SearchPanel), findsOneWidget);
+        var panel = tester.widget<SearchPanel>(find.byType(SearchPanel));
+        expect(panel.saved, isFalse);
+        expect(panel.initial.sources, {'github'});
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .focusNode
+              .hasFocus,
+          isTrue,
+        );
+        await tester.enterText(find.byType(TextField), 'query');
+        await shortcut();
+        expect(find.byType(SearchPanel), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'query',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(SearchPanel), findsNothing);
+        expect(scroll.offset, offset);
+        await tester.tap(find.text('Saved'));
+        await tester.pumpAndSettle();
+        await shortcut();
+        panel = tester.widget<SearchPanel>(find.byType(SearchPanel));
+        expect(panel.saved, isTrue);
+        expect(panel.initial.sources, {'github'});
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        await shortcut();
+        expect(find.byType(SearchPanel), findsNothing);
+        await tester.ensureVisible(find.text('Custom color…'));
+        await tester.tap(find.text('Custom color…'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField).first;
+        await tester.ensureVisible(field);
+        await tester.tap(field);
+        final text = tester.widget<TextField>(field).controller!.text;
+        await shortcut();
+        expect(find.byType(SearchPanel), findsNothing);
+        expect(tester.widget<TextField>(field).controller!.text, text);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+  testWidgets('Android retains search button without desktop shortcut', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        home: FeedScreen(api: StoredFeed(0)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPanel), findsNothing);
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchPanel), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final width in [320.0, 360.0, 412.0, 1200.0]) {
     testWidgets('filter drafts and search fit $width with enlarged text', (
       tester,

@@ -71,6 +71,10 @@ The list uses lazy SliverList rows grouped newest-first by collection month, wit
 
 Feed and Saved share rating controls and annotation updates, including active rating filters. UI copy uses short labels and ordinary punctuation; source text remains unchanged. Budget labels are Daily limit, Per manual refresh, and Subscription weights; manual batches are extra and weights describe proportional shares.
 
+## Search shortcut
+
+On desktop, Ctrl+F opens the search dialog from Discover or Saved with the current filters and scope. The query field receives focus. Repeated shortcuts keep one dialog open; Settings and other dialogs retain their own keyboard handling. Closing search preserves the feed position.
+
 ## Header and appearance
 
 Measure “human attention”, then “attention”, at the current text scale. Reserve 24 pixels for the icon, 10 before the title, and 12 before the badge. Hide text that does not fit. Below 360 pixels, use 12-pixel horizontal padding; below 400, constrain the badge to retain controls at 320 pixels and enlarged text.
