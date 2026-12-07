@@ -17,6 +17,8 @@ class MemoryRepository extends Repository {
   bool fail = true;
   int? quality;
   int analyses = 0;
+  @override
+  Future<void> rate(String id, int score) async {}
   String day = "2026-12-05";
   @override
   Future<List<String>> timeline(int minimum, bool unscored) async => [day];
@@ -158,6 +160,26 @@ void main() {
     repository.day = '2026-12-06';
     await controller.checkUpdates();
     expect(controller.items.every((r) => r.canAnalyze), true);
+    controller.dispose();
+    repository.dispose();
+  });
+
+  test('rating changes update both views and retain unrated items', () async {
+    final repository = MemoryRepository();
+    final controller = FeedController(repository);
+    controller.filters = const FeedFilters(ratingEnabled: true, rating: 4);
+    final row = FeedItem.fromJson({'id': 'rated', 'rating': 5});
+    controller.items = [
+      row,
+      FeedItem.fromJson({'id': 'unrated'}),
+    ];
+    controller.saved = [
+      FeedItem.fromJson({'id': 'rated', 'rating': 5, 'saved': true}),
+    ];
+    await controller.rate(row, 2);
+    expect(controller.visibleItems.map((r) => r.id), ['unrated']);
+    expect(controller.visibleSaved, isEmpty);
+    expect(controller.saved.single.rating, 2);
     controller.dispose();
     repository.dispose();
   });

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'source_identity.dart';
+import 'rating_picker.dart';
 import 'item_context_menu.dart';
 
 import '../../data/models.dart';
@@ -234,23 +235,7 @@ class ContentCard extends StatelessWidget {
                             size: 20,
                           ),
                         ),
-                      PopupMenuButton<int>(
-                        tooltip: row.rating == null
-                            ? 'Rate usefulness'
-                            : '${row.rating} stars',
-                        onSelected: onRating,
-                        icon: Icon(
-                          row.rating == null ? Icons.star_outline : Icons.star,
-                          color: row.rating == null
-                              ? colors.onSurfaceVariant
-                              : colors.primary,
-                          size: 20,
-                        ),
-                        itemBuilder: (_) => [
-                          for (var n = 0; n <= 5; n++)
-                            PopupMenuItem(value: n, child: Text('$n / 5')),
-                        ],
-                      ),
+                      RatingPicker(value: row.rating, onChanged: onRating),
                       IconButton(
                         color: row.saved == true
                             ? colors.primary

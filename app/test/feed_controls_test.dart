@@ -162,47 +162,61 @@ void main() {
     }
   }
 
-  testWidgets(
-    'timeline scrolls to unloaded dates and preserves newer content above',
-    (tester) async {
-      tester.view.physicalSize = const Size(1582, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      appearance.timelineVisible = true;
-      final api = StoredFeed(145, pageSize: 20, itemsPerDay: 115);
-      await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
-      await tester.pumpAndSettle();
-      expect(find.text('12/05'), findsOneWidget);
-      expect(find.text('Repository 115'), findsNothing);
-      await tester.tap(find.text('12/05'));
-      await tester.pumpAndSettle();
-      expect(find.text('Repository 115'), findsOneWidget);
-      expect(
-        api.requests.where((p) => p.startsWith('/feed')).length,
-        greaterThanOrEqualTo(6),
-      );
-      expect(api.requests.any((p) => p.contains('start_day=')), false);
-      final view = find.byType(CustomScrollView);
-      expect(
-        tester.getRect(find.text('Collected 2026-12-05')).top,
-        closeTo(tester.getRect(view).top, 1),
-      );
-      tester.widget<CustomScrollView>(view).controller!.jumpTo(0);
-      await tester.pumpAndSettle();
-      expect(find.text('Repository 0'), findsOneWidget);
-      await tester.tap(find.text('12/05'));
-      await tester.pumpAndSettle();
-      expect(find.text('Repository 115'), findsOneWidget);
-      await tester.tap(find.text('12/06'));
-      await tester.pumpAndSettle();
-      expect(find.text('Repository 0'), findsOneWidget);
-      expect(api.pulls, 0);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
+  for (final width in [390.0, 1582.0]) {
+    testWidgets(
+      'timeline scrolls to unloaded dates and preserves newer content above at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        appearance.timelineVisible = true;
+        final api = StoredFeed(145, pageSize: 20, itemsPerDay: 115);
+        await tester.pumpWidget(MaterialApp(home: FeedScreen(api: api)));
+        await tester.pumpAndSettle();
+        final older = width < 1000
+            ? find.byKey(const ValueKey('timeline-2026-12-05'))
+            : find.text('12/05');
+        final newer = width < 1000
+            ? find.byKey(const ValueKey('timeline-2026-12-06'))
+            : find.text('12/06');
+        expect(older, findsOneWidget);
+        expect(find.text('Repository 115'), findsNothing);
+        await tester.ensureVisible(older);
+        await tester.tap(older);
+        await tester.pumpAndSettle();
+        expect(find.text('Repository 115'), findsOneWidget);
+        expect(
+          api.requests.where((p) => p.startsWith('/feed')).length,
+          greaterThanOrEqualTo(6),
+        );
+        expect(api.requests.any((p) => p.contains('start_day=')), false);
+        final view = find.byType(CustomScrollView);
+        expect(
+          tester.getRect(find.text('Collected 2026-12-05')).top,
+          closeTo(tester.getRect(view).top, 1),
+        );
+        tester.widget<CustomScrollView>(view).controller!.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.text('Repository 0'), findsOneWidget);
+        await tester.ensureVisible(older);
+        await tester.tap(older);
+        await tester.pumpAndSettle();
+        expect(find.text('Repository 115'), findsOneWidget);
+        if (width < 1000) {
+          await tester.drag(find.byType(TimelineStrip), const Offset(280, 0));
+          await tester.pumpAndSettle();
+        }
+        await tester.ensureVisible(newer);
+        await tester.tap(newer);
+        await tester.pumpAndSettle();
+        expect(find.text('Repository 0'), findsOneWidget);
+        expect(api.pulls, 0);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
   testWidgets(
     'Saved list collapses months, switches views and removes bookmarks',
     (tester) async {

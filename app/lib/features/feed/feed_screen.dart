@@ -662,24 +662,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   if ((!wide || !appearance.timelineVisible) &&
                       timelineDays.isNotEmpty &&
                       tab == 0)
-                    DropdownButton<String>(
-                      value: timelineDays.contains(selectedDay)
-                          ? selectedDay
-                          : timelineDays.first,
-                      underline: const SizedBox.shrink(),
-                      items: timelineDays
-                          .map(
-                            (d) => DropdownMenuItem(
-                              value: d,
-                              child: Text(
-                                d == 'Earlier collection' ? d : 'Collected $d',
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (day) {
-                        if (day != null) jumpToDay(day);
-                      },
+                    TimelineStrip(
+                      days: timelineDays,
+                      selected: selectedDay,
+                      onSelect: jumpToDay,
                     ),
                   if (newItems > 0 && tab == 0)
                     TextButton(

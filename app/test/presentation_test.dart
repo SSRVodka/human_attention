@@ -186,7 +186,7 @@ void main() {
         ),
       );
       expect(find.byTooltip('Less like this'), findsNothing);
-      final rate = find.byTooltip('Rate usefulness');
+      final rate = find.byTooltip('Not rated');
       final save = find.byTooltip('Save');
       final openRect = tester.getRect(find.text('Open source'));
       final rateRect = tester.getRect(rate);
@@ -239,10 +239,10 @@ void main() {
       await tester.tap(find.text('Expand abstract'));
       await tester.pump();
       expect(find.text('Collapse abstract'), findsOneWidget);
-      await tester.ensureVisible(find.byTooltip('Rate usefulness'));
-      await tester.tap(find.byTooltip('Rate usefulness'));
+      await tester.ensureVisible(find.byTooltip('Not rated'));
+      await tester.tap(find.byTooltip('Not rated'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('0 / 5'));
+      await tester.tap(find.text('0 stars'));
       await tester.pumpAndSettle();
       expect(rating, 0);
       expect(tester.takeException(), isNull);
