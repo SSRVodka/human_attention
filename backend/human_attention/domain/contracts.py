@@ -175,7 +175,7 @@ class FeedFilter(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(default="", max_length=200)
+    query: str = Field(default="", max_length=200, examples=["neural network"])
     filters: FeedFilter = Field(default_factory=FeedFilter)
     saved: bool = False
     cursor: str | None = None

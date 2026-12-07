@@ -14,9 +14,6 @@ class AttentionApp extends StatelessWidget {
         seedColor: appearance.seed,
         brightness: brightness,
       ),
-      scaffoldBackgroundColor: brightness == Brightness.light
-          ? const Color(0xfff7f5f0)
-          : const Color(0xff181a18),
       useMaterial3: true,
       cardTheme: const CardThemeData(elevation: 0, margin: EdgeInsets.zero),
     );

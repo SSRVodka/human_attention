@@ -100,9 +100,9 @@ void main() {
     final initial = original.base;
     await original.restoreConnection();
     expect(original.base, initial);
-    await original.saveConnection('http://10.126.126.3:8787');
+    await original.saveConnection('https://backend.example.test');
     await restored.restoreConnection();
-    expect(restored.base, 'http://10.126.126.3:8787');
+    expect(restored.base, 'https://backend.example.test');
     SharedPreferences.setMockInitialValues({});
   });
   test(

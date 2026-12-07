@@ -22,6 +22,7 @@ from .domain.contracts import (
     ProviderSettings,
     CollectionSettings,
 )
+from .responses import FeedPage, Updates, Timeline, SavedItems, SearchPage, Error
 from .persistence import database
 from .application import collection, feed, media, subscriptions
 
@@ -38,7 +39,21 @@ async def lifespan(app):
     event(log, "api_stopped")
 
 
-app = FastAPI(title="Human Attention", lifespan=lifespan)
+app = FastAPI(
+    title="Human Attention",
+    description=(
+        "Unversioned HTTP API for stored content and application controls. "
+        "Read endpoints never collect sources or run AI. See docs/dev/api.md for "
+        "pagination, polling, compatibility, and deployment access rules."
+    ),
+    lifespan=lifespan,
+    responses={
+        500: {
+            "model": Error,
+            "description": "Internal error; use X-Request-ID for troubleshooting.",
+        }
+    },
+)
 
 
 @app.middleware("http")
@@ -87,22 +102,49 @@ def filter_params(
     )
 
 
-@app.get("/feed")
+@app.get(
+    "/feed",
+    response_model=FeedPage,
+    response_model_exclude_unset=True,
+    tags=["Content"],
+    responses={
+        400: {"model": Error, "description": "Invalid date, cursor, or query"},
+        410: {"model": Error, "description": "Session expired; start a new query"},
+    },
+)
 def get_feed(
     cursor: str | None = None,
     start_day: str | None = None,
     filters: FeedFilter = Depends(filter_params),
 ):
+    """Read up to 20 stored cards. A cursor retains the original filter scope."""
     return feed.page(cursor, start_day, filters=filters)
 
 
-@app.get("/timeline")
+@app.get(
+    "/timeline",
+    response_model=Timeline,
+    response_model_exclude_unset=True,
+    tags=["Content"],
+)
 def timeline(filters: FeedFilter = Depends(filter_params)):
+    """List all eligible collection dates, independently of loaded feed pages."""
     return feed.timeline(filters=filters)
 
 
-@app.post("/search")
+@app.post(
+    "/search",
+    response_model=SearchPage,
+    response_model_exclude_unset=True,
+    tags=["Content"],
+    responses={
+        400: {"model": Error, "description": "Invalid date, cursor, or query"},
+        410: {"model": Error, "description": "Session expired; start a new query"},
+        503: {"model": Error, "description": "Search unavailable; retry shortly"},
+    },
+)
 def search(body: SearchRequest):
+    """Search stored text and AI summaries; a cursor resumes the captured results."""
     from .application import search
 
     return search.query(body)
@@ -113,8 +155,14 @@ def feedback(item_id: str, body: Feedback):
     return feed.feedback(item_id, body)
 
 
-@app.get("/saved")
+@app.get(
+    "/saved",
+    response_model=SavedItems,
+    response_model_exclude_unset=True,
+    tags=["Content"],
+)
 def saved(filters: FeedFilter = Depends(filter_params)):
+    """Read all matching bookmarks, including those from disabled subscriptions."""
     return feed.saved(filters)
 
 
@@ -160,8 +208,14 @@ def refresh_status(request_id: UUID):
     return collection.results(str(request_id))
 
 
-@app.get("/updates")
+@app.get(
+    "/updates",
+    response_model=Updates,
+    response_model_exclude_unset=True,
+    tags=["Content"],
+)
 def updates(since: datetime):
+    """Poll current visible cards changed since a server watermark; this is not an event log."""
     return feed.updates(since)
 
 

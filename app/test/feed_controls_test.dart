@@ -5,8 +5,10 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/data/api.dart';
+import 'package:human_attention/app.dart';
 import 'package:human_attention/features/feed/feed_screen.dart';
 import 'package:human_attention/features/feed/saved_list.dart';
+import 'package:human_attention/features/feed/status_badge.dart';
 import 'package:human_attention/features/media/media.dart';
 import 'package:human_attention/features/settings/appearance.dart';
 import 'package:human_attention/features/settings/source_preferences.dart';
@@ -118,6 +120,35 @@ class SavedFeed extends StoredFeed {
 }
 
 void main() {
+  testWidgets('page surfaces follow preset and custom palettes in both modes', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await appearance.update(reset: true);
+    await tester.pumpWidget(AttentionApp(api: StoredFeed(1)));
+    await tester.pumpAndSettle();
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      for (final accent in ['Blue', 'Purple', 'Custom']) {
+        await appearance.update(
+          theme: mode,
+          color: accent,
+          customColor: accent == 'Custom' ? const Color(0xff127faa) : null,
+        );
+        await tester.pumpAndSettle();
+        final theme = Theme.of(tester.element(find.byType(Scaffold).first));
+        expect(theme.scaffoldBackgroundColor, theme.colorScheme.surface);
+        expect(
+          theme.brightness,
+          mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        );
+        expect(find.text('Repository 0'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await appearance.update(reset: true);
+  });
+
   for (final width in [320.0, 360.0, 412.0, 1200.0]) {
     for (final scale in [1.0, 1.5]) {
       testWidgets('header fits at width $width and text scale $scale', (
@@ -138,8 +169,12 @@ void main() {
             home: FeedScreen(api: StoredFeed(0)),
           ),
         );
-        // Check both the initial connecting badge and the loaded status.
-        for (var pass = 0; pass < 2; pass++) {
+        // Check connecting, loaded Discover, and Saved headers.
+        for (var pass = 0; pass < 3; pass++) {
+          if (pass == 2) {
+            await tester.tap(find.text('Saved'));
+            await tester.pumpAndSettle();
+          }
           expect(tester.takeException(), isNull);
           for (final title in ['human attention', 'attention']) {
             final found = find.text(title);
@@ -148,6 +183,11 @@ void main() {
                 find.descendant(of: found, matching: find.byType(RichText)),
               );
               expect(paragraph.didExceedMaxLines, isFalse);
+              expect(
+                tester.getTopLeft(find.byType(StatusBadge)).dx -
+                    tester.getTopRight(found).dx,
+                greaterThanOrEqualTo(12),
+              );
             }
           }
           expect(find.byKey(const ValueKey('header-brand')), findsOneWidget);

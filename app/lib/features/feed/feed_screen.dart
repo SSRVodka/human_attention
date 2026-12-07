@@ -291,8 +291,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                   locale: Localizations.localeOf(context),
                                   maxLines: 1,
                                 )..layout();
+                                // Reserve the icon, title spacing, and a gap before the badge.
                                 final fits =
-                                    painter.width <= constraints.maxWidth - 34;
+                                    painter.width <=
+                                    constraints.maxWidth - 24 - 10 - 12;
                                 painter.dispose();
                                 if (fits) {
                                   label = Text(
