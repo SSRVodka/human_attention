@@ -14,7 +14,14 @@ class SettingsRepository extends Repository {
   Future<ServerStatus> status() async => ServerStatus.fromJson({
     'sources': [],
     'providers': [
-      for (final kind in ['rss', 'google_news', 'telegram', 'reddit', 'x'])
+      for (final kind in [
+        'rss',
+        'google_news',
+        'telegram',
+        'reddit',
+        'x',
+        'hacker_news',
+      ])
         {
           'kind': kind,
           'name': kind,
@@ -27,6 +34,52 @@ class SettingsRepository extends Repository {
 }
 
 void main() {
+  testWidgets('Hacker News feed menu defaults to Top and saves selection', (
+    tester,
+  ) async {
+    Map<String, dynamic>? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                saved = await showDialog<Map<String, dynamic>>(
+                  context: context,
+                  builder: (_) => const SubscriptionPreferences(
+                    kind: 'hacker_news',
+                    options: {
+                      'hacker_news_feeds': {
+                        'top': 'Top',
+                        'new': 'New',
+                        'best': 'Best',
+                        'ask': 'Ask HN',
+                        'show': 'Show HN',
+                      },
+                    },
+                  ),
+                );
+              },
+              child: const Text('Configure'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Configure'));
+    await tester.pumpAndSettle();
+    expect(find.text('Top'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
+    await tester.enterText(find.byType(TextField).first, 'My HN');
+    await tester.tap(find.text('Top'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show HN').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(saved!['target'], 'show');
+    expect(saved!['kind'], 'hacker_news');
+  });
   testWidgets('GitHub Trending permits empty topics and saves its period', (
     tester,
   ) async {
@@ -100,7 +153,14 @@ void main() {
           ),
         ),
       );
-      for (final kind in ['rss', 'google_news', 'telegram', 'reddit', 'x']) {
+      for (final kind in [
+        'rss',
+        'google_news',
+        'telegram',
+        'reddit',
+        'x',
+        'hacker_news',
+      ]) {
         await tester.ensureVisible(find.text(kind));
         await tester.pumpAndSettle();
         final row = find

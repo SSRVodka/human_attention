@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
 import 'source_identity.dart';
+import 'item_context_menu.dart';
 
 class SavedList extends StatefulWidget {
   const SavedList({
@@ -83,7 +84,7 @@ class _SavedListState extends State<SavedList> {
                       itemCount: groups[month]!.length,
                       itemBuilder: (context, index) {
                         final item = groups[month]![index];
-                        return Stack(
+                        final entry = Stack(
                           key: ValueKey('saved-${item.id}'),
                           children: [
                             Positioned(
@@ -136,6 +137,7 @@ class _SavedListState extends State<SavedList> {
                             ),
                           ],
                         );
+                        return ItemContextMenu(item: item, child: entry);
                       },
                     ),
                   ),

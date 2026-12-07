@@ -17,7 +17,9 @@ class SubscriptionPreferences extends StatefulWidget {
 class _SubscriptionPreferencesState extends State<SubscriptionPreferences> {
   late final name = TextEditingController(text: widget.config['name'] ?? '');
   late final target = TextEditingController(
-    text: widget.config[widget.kind == 'rss' ? 'url' : 'target'] ?? '',
+    text:
+        widget.config[widget.kind == 'rss' ? 'url' : 'target'] ??
+        (widget.kind == 'hacker_news' ? 'top' : ''),
   );
   late final topics = TextEditingController(
     text: widget.config['topics'] ?? '',
@@ -105,12 +107,22 @@ class _SubscriptionPreferencesState extends State<SubscriptionPreferences> {
                   'account': 'Account',
                   'search': 'Search',
                 }, (v) => mode = v),
-              TextField(
-                controller: target,
-                maxLength: rss ? 2048 : 300,
-                decoration: InputDecoration(labelText: label),
-                onChanged: (_) => setState(() {}),
-              ),
+              if (widget.kind == 'hacker_news')
+                menu(
+                  'Feed',
+                  target.text,
+                  Map<String, dynamic>.from(
+                    widget.options['hacker_news_feeds'] ?? {'top': 'Top'},
+                  ),
+                  (v) => target.text = v,
+                )
+              else
+                TextField(
+                  controller: target,
+                  maxLength: rss ? 2048 : 300,
+                  decoration: InputDecoration(labelText: label),
+                  onChanged: (_) => setState(() {}),
+                ),
               if (widget.kind == 'google_news') ...[
                 menu(
                   'Language',

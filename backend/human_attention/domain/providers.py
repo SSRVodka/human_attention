@@ -6,6 +6,7 @@ NAMES = {
     "telegram": "Telegram",
     "reddit": "Reddit",
     "x": "X",
+    "hacker_news": "Hacker News",
 }
 LANGUAGES = {
     "en": "English",
@@ -26,4 +27,12 @@ COUNTRIES = {
     "DE": "Germany",
     "FR": "France",
     "ES": "Spain",
+}
+
+HN_FEEDS = {
+    "top": "Top",
+    "new": "New",
+    "best": "Best",
+    "ask": "Ask HN",
+    "show": "Show HN",
 }

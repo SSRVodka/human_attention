@@ -1,7 +1,7 @@
 from .. import config as runtime
 from urllib.parse import urlsplit
 import re
-from ..domain.providers import NAMES, LANGUAGES, COUNTRIES
+from ..domain.providers import NAMES, LANGUAGES, COUNTRIES, HN_FEEDS
 from ..domain.contracts import ApplicationError
 from ..adapters import sources, ai
 from ..persistence import subscriptions as store
@@ -26,7 +26,11 @@ def status():
         }
         for row in store.providers()
     ]
-    result["subscription_options"] = {"languages": LANGUAGES, "countries": COUNTRIES}
+    result["subscription_options"] = {
+        "languages": LANGUAGES,
+        "countries": COUNTRIES,
+        "hacker_news_feeds": HN_FEEDS,
+    }
     for row in result["sources"]:
         row["capabilities"] = sources.REGISTRY[row["kind"]].capabilities
     return result
@@ -59,6 +63,10 @@ def save_subscription(body, source=None):
             raise ApplicationError(
                 400, "Enter an HTTP(S) feed URL without embedded credentials"
             )
+    elif kind == "hacker_news":
+        config["target"] = config["target"] or "top"
+        if config["target"] not in HN_FEEDS:
+            raise ApplicationError(400, "Select a Hacker News feed from the menu")
     elif kind == "google_news":
         if body.language not in LANGUAGES or body.country not in COUNTRIES:
             raise ApplicationError(400, "Select a language and country from the menu")

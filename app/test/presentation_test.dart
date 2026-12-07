@@ -52,13 +52,14 @@ void main() {
         'arxiv',
         'github',
         'wallpaper',
+        'hacker_news',
       ];
       expect(
         kinds
             .map((kind) => FeedItem.fromJson({'source_kind': kind}).sourceIcon)
             .toSet()
             .length,
-        8,
+        9,
       );
       final scroll = ScrollController();
       addTearDown(scroll.dispose);

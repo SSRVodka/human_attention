@@ -14,7 +14,7 @@ Built with Flutter, FastAPI, and PostgreSQL. Clients support **Android, Linux, a
 ## What it does
 
 - Collects GitHub Trending and topic searches, arXiv papers.
-- Adds your RSS/Atom, Google News, Telegram, Reddit, and X subscriptions on demand.
+- Adds your RSS/Atom, Google News, Hacker News, Telegram, Reddit, and X subscriptions on demand.
 - Shares daily source limits and subscription weights across clients, with separate manual-refresh allowances.
 - Deduplicates before AI processing. Jev (system-1) can score news; OpenAI-compatible models can summarize and discover related material within a search budget. Each module is optional.
 - Presents a lazy-loaded waterfall feed with date navigation, bookmarks, list/card views, and configurable colors.

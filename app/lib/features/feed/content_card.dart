@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'source_identity.dart';
+import 'item_context_menu.dart';
 
 import '../../data/models.dart';
 import '../media/media.dart';
@@ -44,7 +45,7 @@ class ContentCard extends StatelessWidget {
         : repo
         ? (dark ? const Color(0xffffb68b) : const Color(0xffa15b30))
         : (dark ? const Color(0xffbfc1ff) : const Color(0xff6262a1));
-    return Card(
+    final card = Card(
       key: cardKey,
       color: colors.surface,
       clipBehavior: Clip.antiAlias,
@@ -133,9 +134,8 @@ class ContentCard extends StatelessWidget {
                   const Divider(),
                   Text(
                     'AI Summary',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                   const SizedBox(height: 6),
                   ExpandableAbstract(text: row.summary, label: 'summary'),
@@ -275,6 +275,7 @@ class ContentCard extends StatelessWidget {
         ],
       ),
     );
+    return ItemContextMenu(item: row, child: card);
   }
 }
 

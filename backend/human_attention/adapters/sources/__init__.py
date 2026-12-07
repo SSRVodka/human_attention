@@ -10,7 +10,17 @@ from ...domain.contracts import (
     SourceKind,
     SourceAdapter,
 )
-from . import arxiv, github, rss, timeline, google_news, telegram, reddit, x
+from . import (
+    arxiv,
+    github,
+    rss,
+    timeline,
+    google_news,
+    telegram,
+    reddit,
+    x,
+    hacker_news,
+)
 from .catalog import choices as choices
 from .common import (
     client as client,
@@ -56,6 +66,7 @@ REGISTRY: dict[SourceKind, SourceAdapter] = {
     SourceKind.TELEGRAM: Adapter(telegram.fetch, ("latest", "history")),
     SourceKind.REDDIT: Adapter(reddit.fetch, ("latest", "history")),
     SourceKind.X: Adapter(x.fetch, ("latest", "history")),
+    SourceKind.HACKER_NEWS: Adapter(hacker_news.fetch, ("latest", "history")),
 }
 
 

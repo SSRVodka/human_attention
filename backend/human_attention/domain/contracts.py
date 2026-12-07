@@ -15,6 +15,7 @@ class SourceKind(StrEnum):
     TELEGRAM = "telegram"
     REDDIT = "reddit"
     X = "x"
+    HACKER_NEWS = "hacker_news"
 
 
 class SourceConfig(BaseModel):
@@ -153,4 +154,6 @@ class CollectionSettings(BaseModel):
     revision: int = Field(ge=1)
     daily_limit: int = Field(ge=0, le=100000)
     manual_batch: int = Field(ge=0, le=100000)
-    weights: dict[str, Annotated[int, Field(ge=1, le=1000)]] = Field(default_factory=dict)
+    weights: dict[str, Annotated[int, Field(ge=1, le=1000)]] = Field(
+        default_factory=dict
+    )
