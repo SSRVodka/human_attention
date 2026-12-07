@@ -35,18 +35,26 @@ def claim():
         return row
 
 
-def reserve_call(row):
+def checkpoint(row, state, evidence):
     with db.connect() as c:
-        return bool(
-            c.execute(
-                """UPDATE discovery_jobs SET calls=calls+1 WHERE request=%s AND lease=%s
-          AND lease_until>now() AND state='pending' AND calls<%s RETURNING calls""",
-                (row["request"], row["lease"], row["context"]["search_calls"]),
-            ).fetchone()
-        )
+        saved = c.execute(
+            """UPDATE discovery_jobs SET calls=%s,transcript=%s,evidence=%s,
+              lease_until=now()+interval '300 seconds'
+              WHERE request=%s AND lease=%s AND lease_until>now() AND state='pending'
+              RETURNING request""",
+            (
+                state["calls"],
+                Jsonb(state),
+                Jsonb(evidence),
+                row["request"],
+                row["lease"],
+            ),
+        ).fetchone()
+        if not saved:
+            raise ValueError("Discovery lease expired")
 
 
-def finish(row, transcript, evidence, items=None, error=None):
+def finish(row, items=None, error=None):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         if not c.execute(
@@ -94,9 +102,9 @@ def finish(row, transcript, evidence, items=None, error=None):
                             row["deadline"],
                         ),
                     )
-        state = "failed" if error else "complete" if items is not None else "pending"
+        state = "failed" if error else "complete"
         c.execute(
             "UPDATE discovery_jobs SET transcript=%s,evidence=%s,state=%s,error=%s,lease=NULL WHERE request=%s",
-            (Jsonb(transcript), Jsonb(evidence), state, error, row["request"]),
+            (Jsonb([]), Jsonb([]), state, error, row["request"]),
         )
         pipeline.advance(c)

@@ -1,6 +1,7 @@
 """Responsibility-scoped instructions; System-1 has no skills or tools."""
 
 from ... import config
+from .agent import DEFAULT_LIMITS
 
 DEFAULTS = {
     "quality": {
@@ -61,7 +62,48 @@ def context():
         "attempts": max(1, int(config.get("AI_MAX_ATTEMPTS", "3"))),
         "batch_size": max(1, min(20, int(config.get("AI_BATCH_SIZE", "5")))),
         "input_chars": max(100, int(config.get("AI_INPUT_CHARS", "6000"))),
-        "search_calls": max(0, int(config.get("AI_SEARCH_CALLS", "3"))),
+        "search_calls": max(
+            0,
+            int(
+                tasks["discovery"].get(
+                    "max_tool_calls", config.get("AI_SEARCH_CALLS", "3")
+                )
+            ),
+        ),
+        "agent_limits": {
+            "max_requests": max(
+                1,
+                int(
+                    config.get(
+                        "AGENT_MAX_REQUESTS", str(DEFAULT_LIMITS["max_requests"])
+                    )
+                ),
+            ),
+            "history_chars": max(
+                1000,
+                int(
+                    config.get(
+                        "AGENT_HISTORY_CHARS", str(DEFAULT_LIMITS["history_chars"])
+                    )
+                ),
+            ),
+            "result_chars": max(
+                100,
+                int(
+                    config.get(
+                        "AGENT_TOOL_RESULT_CHARS", str(DEFAULT_LIMITS["result_chars"])
+                    )
+                ),
+            ),
+            "timeout_seconds": max(
+                1,
+                int(
+                    config.get(
+                        "AGENT_TIMEOUT_SECONDS", str(DEFAULT_LIMITS["timeout_seconds"])
+                    )
+                ),
+            ),
+        },
         "search_items": max(0, int(config.get("AI_SEARCH_ITEMS", "10"))),
         "search_threshold": float(config.get("AI_SEARCH_THRESHOLD", "70")),
     }

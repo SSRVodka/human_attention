@@ -3,7 +3,7 @@
 | Task | Model | Result | Guidance and tools |
 | --- | --- | --- | --- |
 | Quality | System-1 | Quality 0–100 | Scoring prompt only |
-| Summarization | General model | Summary sentences | Prompt and skill text |
+| Summarization | General model | Summary sentences | Prompt, skill text, optional tools (disabled by default) |
 | Discovery | General model | Additional eligible items | Prompt, skill text, and available allow_tools |
 
 ## Refresh behavior
@@ -43,13 +43,69 @@ The scoring and general-model modules are independently enabled. General models 
 - General-task request_options accepts endpoint-supported generation fields, defaulting to empty. The application owns model, messages, tools, tool_choice, and stream.
 - DeepSeek thinking options are independent of the search provider. allow_tools is filtered by enabled adapters/servers and available credentials before reaching the model.
 
-Discovery receives seed URLs and one user message stating its search budget. The system prompt stays fixed; history records calls, the server enforces the limit, and the model finishes with JSON.
+## Agent activations
+
+An activation begins with a user or framework request and ends with a final model reply or a terminal error. Summarization and discovery use the same loop; their instructions, tools, and result handlers differ.
+
+```mermaid
+flowchart LR
+    Task[Task instructions and tools] --> Loop[Agent loop]
+    Loop <--> History[History and checkpoints]
+    Loop --> Model[Model adapter]
+    Model --> Reason{Completion reason}
+    Reason -->|tool calls| Tools[Tool adapters]
+    Tools --> Loop
+    Reason -->|stop| Reply[Final reply]
+    Reply --> Validate[Task validation and publication]
+    Reason -->|truncated or invalid| Error[Terminal error]
+```
+
+| Component | Responsibility |
+| --- | --- |
+| Agent loop | Advance the activation, enforce budgets and deadlines, execute tools sequentially, and manage history through its history component |
+| History | Own ordered messages, counters, expiry, and status; append exchanges, checkpoint progress, and clear intermediate messages on termination |
+| Model adapter | Translate OpenAI-compatible finish_reason values: stop completes a reply; tool_calls continues the loop; other reasons fail the activation |
+| Task services | Build instructions, select tools, validate outputs, and admit or publish results |
+| Checkpoint callback | Store activation progress under the existing job lease; the loop has no database dependency |
+
+No tools means one model request. With tools enabled, the loop retains messages and tool results across turns. Every requested tool call receives a matching result or bounded error; failed executions consume an allowance. Unknown tools and malformed arguments are rejected without execution. The backend enforces the call budget, reserves the last permitted model request for a final reply without tools, and rejects further tool requests at that point.
+
+The initial budget appears once in a user message. System instructions stay unchanged throughout the activation. Tool output is bounded before entering history; exceeding the total history limit ends the activation rather than removing instructions or breaking tool exchanges.
+
+### History lifecycle
+
+| Event | Behavior |
+| --- | --- |
+| Start | Create isolated history from the supplied messages; no prior activation is automatically included |
+| Model/tool request | Reserve usage before external IO; checkpoint when a callback is configured |
+| Tool result | Append the matching result and checkpoint the exchange |
+| Worker restart | Discovery resumes its checkpoint and consumed budget; unresolved calls receive an interruption result rather than being replayed |
+| Final reply | Clear intermediate history; keep the reply available for result handling |
+| Failure, cancellation, or expiry | Clear temporary history and stop; log the outcome without conversation text |
+| Job completion | Remove discovery checkpoints and temporary evidence after admission; retain validated results and required provenance |
+
+Summarization uses the history component in memory. Discovery supplies a database checkpoint callback for recovery; both use the same loop. A completed reply is checkpointed until admission commits, so a restart between those steps does not repeat the model request. A fresh summary retry starts another activation under AI_MAX_ATTEMPTS; its budgets reset, while discovery budgets survive checkpoint recovery. Worker leases cover the activation window, and job deadlines still apply.
+
+Future chat can retain history across activations by composing a different retention policy with the history component. Current activations discard intermediate history and provide no long-term-memory storage or retrieval.
+
+### Limits
+
+| Setting | Default | Scope |
+| --- | --- | --- |
+| AI_TASKS.<task>.allow_tools | Empty for summarization; configured searches for discovery | Tools must also be enabled and have required credentials |
+| AI_TASKS.<task>.max_tool_calls | 0 for summarization; AI_SEARCH_CALLS for discovery | Executed tool calls per activation, including failed executions |
+| AGENT_MAX_REQUESTS | 8 | Model requests including the final reply; interrupted requests remain counted |
+| AGENT_HISTORY_CHARS | 120000 | Serialized conversation size |
+| AGENT_TOOL_RESULT_CHARS | 16000 | Each tool-result message |
+| AGENT_TIMEOUT_SECONDS | 300 | Activation lifetime, capped by the job deadline |
+
+Model requests use at most 90 seconds, shortened to the remaining activation time. Tools retain their adapter timeouts; the loop checks the deadline before and after each call and accepts no late result. Large tool results are marked as truncated. Limits are captured with the job configuration.
 
 ## Discovery
 
 Discovery follows scheduled publication, including LLM-only runs. It uses enabled adapter searches and allowed MCP tools, considering at most three configured MCP servers per run.
 
-Each call reserves budget before execution. Transcripts and evidence persist between calls. Admission requires an evidence URL, freshness, sufficient selection quality, and deduplication. Admitted cards show AI Recommended; they bypass automatic scoring and recursive discovery. Manual refresh and explicit summary requests do not trigger discovery.
+The loop checkpoints usage before each tool execution and saves history and evidence after results. Admission requires an evidence URL, freshness, sufficient selection quality, and deduplication. Admitted cards show AI Recommended; they bypass automatic scoring and recursive discovery. Manual refresh and explicit summary requests do not trigger discovery.
 
 | Search connection | Contract |
 | --- | --- |

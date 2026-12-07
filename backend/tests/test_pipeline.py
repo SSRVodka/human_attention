@@ -241,9 +241,10 @@ def test_model_contracts_and_errors(monkeypatch, provider):
             json={
                 "choices": [
                     {
+                        "finish_reason": "stop",
                         "message": {
                             "content": '{"results":[{"id":"one","quality":90,"summary":["Useful news."]}]}'
-                        }
+                        },
                     }
                 ]
             },

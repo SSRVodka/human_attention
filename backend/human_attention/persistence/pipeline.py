@@ -20,7 +20,7 @@ def advance(c):
     c.execute("""UPDATE analysis_jobs SET state='failed',error='Analysis deadline exceeded',lease=NULL,
       changed=clock_timestamp() WHERE state='pending' AND (deadline<=now() OR
       (attempts>=(context->>'attempts')::int AND lease_until<=now()))""")
-    c.execute("""UPDATE discovery_jobs d SET state='failed',error='Discovery deadline exceeded',lease=NULL
+    c.execute("""UPDATE discovery_jobs d SET state='failed',error='Discovery deadline exceeded',lease=NULL,transcript='[]',evidence='[]'
       FROM pipeline_runs p WHERE d.request=p.request AND p.deadline<=now() AND d.state='pending'""")
     c.execute("""UPDATE publications p SET ready=true,changed=clock_timestamp() FROM items i
       WHERE p.item=i.id AND NOT p.ready AND NOT EXISTS(
@@ -161,12 +161,33 @@ def claim_analysis(task=None):
             (Jsonb(first["context"]), first["request"], size),
         ).fetchall()
         token = str(uuid4())
+        kinds = (
+            [
+                r["kind"]
+                for r in c.execute(
+                    "SELECT DISTINCT kind FROM sources WHERE (config->>'enabled')::boolean"
+                )
+            ]
+            if first["context"]["mode"] == "general"
+            else []
+        )
         for row in rows:
+            row["kinds"] = kinds
             row["lease"] = token
             row["attempts"] += 1
+            lease_seconds = 120
+            if row["context"]["mode"] == "general":
+                lease_seconds += (
+                    row["context"].get("agent_limits", {}).get("timeout_seconds", 300)
+                )
             c.execute(
-                "UPDATE analysis_jobs SET lease=%s,lease_until=now()+interval '120 seconds',attempts=attempts+1 WHERE item=%s AND task=%s",
-                (token, row["item"], row["task"]),
+                "UPDATE analysis_jobs SET lease=%s,lease_until=LEAST(deadline,now()+%s*interval '1 second'),attempts=attempts+1 WHERE item=%s AND task=%s",
+                (
+                    token,
+                    lease_seconds,
+                    row["item"],
+                    row["task"],
+                ),
             )
         return rows
 

@@ -249,20 +249,17 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     )
     calls = []
 
-    def chat(h, context, messages, definitions=None, *, task):
+    def chat(h, context, messages, definitions=None, *, task, timeout):
         assert task == "discovery"
         instruction = context["tasks"]["discovery"]
         assert messages[0]["content"] == instruction["prompt"] + "\n" + instruction.get(
             "skill", ""
         )
-        assert "at most 1 search calls" in messages[2]["content"]
+        assert "at most 1 tool calls" in messages[2]["content"]
         if not definitions:
             assert any(m.get("tool_calls") for m in messages)
             assert any(m["role"] == "tool" for m in messages)
         assert "url" in json.loads(messages[1]["content"])[0]
-        if not definitions:
-            assert messages[-1]["role"] == "user"
-            assert '{"items":[]}' in messages[-1]["content"]
         calls.append(definitions)
         if definitions:
             return {
@@ -274,7 +271,7 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
                         "function": {"name": "search", "arguments": '{"query":"AI"}'},
                     }
                 ],
-            }
+            }, "tools"
         return {
             "role": "assistant",
             "content": json.dumps(
@@ -295,11 +292,9 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
                     ]
                 }
             ),
-        }
+        }, "final"
 
-    from human_attention.application import discovery
-
-    monkeypatch.setattr(discovery, "chat", chat)
+    monkeypatch.setattr(general, "chat", chat)
     monkeypatch.setattr(
         ai,
         "analyze",
@@ -319,7 +314,10 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     )
     assert not pipeline.activity()["busy"]
     with db.connect() as c:
-        assert c.execute("SELECT calls FROM discovery_jobs").fetchone()["calls"] == 1
+        job = c.execute(
+            "SELECT calls,transcript,evidence FROM discovery_jobs"
+        ).fetchone()
+        assert job["calls"] == 1 and job["transcript"] == job["evidence"] == []
 
 
 def test_skills_scoped_and_partial_result_validation(monkeypatch):
@@ -579,7 +577,10 @@ def test_chat_request_options_are_task_scoped(task, options):
         assert payload["messages"] == [{"role": "user", "content": "test"}]
         assert payload.get("thinking") == options.get("thinking")
         assert payload.get("temperature") == options.get("temperature")
-        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]},
+        )
 
     context = {
         "base": "https://compatible.example/v1",
@@ -617,3 +618,105 @@ def test_module_input_limits_are_independent(monkeypatch):
     contexts = {c["task"]: c for c in analysis_contexts(tasks.context())}
     assert contexts["quality"]["input_chars"] == 1800
     assert contexts["summary"]["input_chars"] == 4000
+
+
+def test_summary_uses_shared_activation_with_optional_tools(monkeypatch):
+    setup(monkeypatch, mode="general", count=1)
+    snapshot = tasks.context()
+    snapshot["tasks"]["summarization"].update(
+        allow_tools=["local_github"], max_tool_calls=1
+    )
+    # Explicit analysis captures the same configured behavior.
+    collection.authorize("manual", "manual", collection.today())
+    drain()
+    card = feed.page()["items"][0]
+    pipeline.request_analysis(card["id"], snapshot)
+    seen = []
+    monkeypatch.setattr(
+        tools,
+        "catalog",
+        lambda *_: (
+            [{"type": "function", "function": {"name": "lookup"}}],
+            {"lookup": "route"},
+        ),
+    )
+    monkeypatch.setattr(tools, "invoke", lambda *_: {"text": "Supporting detail"})
+
+    def chat(h, context, messages, definitions=None, **kwargs):
+        seen.append(json.loads(json.dumps(messages)))
+        if len(seen) == 1:
+            assert definitions
+            return {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "one",
+                        "type": "function",
+                        "function": {"name": "lookup", "arguments": "{}"},
+                    }
+                ],
+            }, "tools"
+        assert not definitions and messages[-1]["role"] == "tool"
+        return {
+            "role": "assistant",
+            "content": json.dumps(
+                {"results": [{"id": card["id"], "summary": ["Supported summary."]}]}
+            ),
+        }, "final"
+
+    monkeypatch.setattr(general, "chat", chat)
+    assert evaluation.evaluate_once(None)
+    assert feed.page()["items"][0]["evaluation"]["summary"] == ["Supported summary."]
+    assert seen[0][0] == seen[1][0]
+
+
+def test_discovery_checkpoint_lease_recovery_and_expiry(monkeypatch):
+    from human_attention.persistence import discovery
+    from human_attention.adapters.ai.agent import History
+
+    setup(monkeypatch, mode="general", count=1)
+    monkeypatch.setenv("AI_SEARCH_CALLS", "1")
+    collection.authorize("checkpoint", "scheduled", collection.today())
+    drain()
+    rows = pipeline.claim_analysis()
+    pipeline.finish_analysis(rows, {r["item"]: {"summary": []} for r in rows}, None)
+    first = discovery.claim()
+    history = History(
+        messages=[
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {"id": "lost", "function": {"name": "search", "arguments": "{}"}}
+                ],
+            }
+        ],
+        calls=1,
+        requests=1,
+    )
+    history.checkpoint = lambda state: discovery.checkpoint(
+        first, state, [{"url": "https://example.org/evidence"}]
+    )
+    history.save()
+    with db.connect() as c:
+        c.execute("UPDATE discovery_jobs SET lease_until=now()-interval '1 second'")
+    second = discovery.claim()
+    assert second["transcript"]["calls"] == 1
+    assert second["evidence"][0]["url"].endswith("evidence")
+    with pytest.raises(ValueError, match="lease expired"):
+        history.save()
+    recovered = History.restore(second["transcript"])
+    recovered.recover(5000)
+    assert recovered.messages[-1]["tool_call_id"] == "lost"
+    discovery.finish(
+        first, items=[]
+    )  # A stale worker cannot publish or clear a new lease.
+    with db.connect() as c:
+        assert (
+            c.execute("SELECT state FROM discovery_jobs").fetchone()["state"]
+            == "pending"
+        )
+        c.execute("UPDATE pipeline_runs SET deadline=now()-interval '1 second'")
+    pipeline.activity()
+    with db.connect() as c:
+        job = c.execute("SELECT * FROM discovery_jobs").fetchone()
+        assert job["state"] == "failed" and job["transcript"] == job["evidence"] == []

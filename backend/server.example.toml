@@ -38,7 +38,11 @@ AI_MAX_ATTEMPTS = 3
 AI_BATCH_SIZE = 5
 AI_OUTPUT_TOKENS = 3000
 PIPELINE_TIMEOUT_SECONDS = 1800
-AI_SEARCH_CALLS = 3
+AI_SEARCH_CALLS = 3 # Discovery default; a task's max_tool_calls overrides it.
+AGENT_MAX_REQUESTS = 8 # Includes the final reply request.
+AGENT_HISTORY_CHARS = 120000
+AGENT_TOOL_RESULT_CHARS = 16000
+AGENT_TIMEOUT_SECONDS = 300 # Also bounded by the job deadline.
 AI_SEARCH_ITEMS = 10
 AI_SEARCH_THRESHOLD = 70
 TAVILY_API_KEY = ""
@@ -59,11 +63,13 @@ SEARCH_DEBOUNCE_MS = 300 # Client typing delay, 0–2000 ms; Enter searches imme
 [AI_TASKS.summarization]
 skill = "" # Optional guidance beyond the built-in prompt.
 allow_tools = []
+max_tool_calls = 0 # Set a positive budget together with allow_tools to enable tools.
 # Optional endpoint-supported generation options; empty for other providers.
 # DeepSeek example: request_options = { thinking = { type = "disabled" } }
 request_options = {}
 
 [AI_TASKS.discovery]
+# max_tool_calls = 3 # Omit to inherit AI_SEARCH_CALLS.
 skill = "" # Optional guidance beyond the built-in prompt.
 allow_tools = ["local_google_news", "local_arxiv", "local_github", "deepseek_search", "tavily__tavily_search"]
 
