@@ -61,6 +61,8 @@ docker compose restart api collection ai  # Reload edited TOML
 docker compose down                       # Keep database data
 ```
 
+For an optional outbound proxy, set `HTTP_PROXY`, `HTTPS_PROXY`, and/or `ALL_PROXY` in the shell or root `.env`; Compose passes them to the API and both workers. Unset values use direct connections. Use an HTTP proxy URL for `HTTP_PROXY` and `HTTPS_PROXY`. Add local model/API addresses to `NO_PROXY`; Compose always includes `localhost`, `127.0.0.1`, and `db` for internal traffic. The proxy must be reachable from the containers: `127.0.0.1` refers to each container, so use the proxy host's reachable address instead. After changing these variables, run `docker compose up -d` to recreate affected services.
+
 ## Run the client for development
 
 Install Flutter SDK and the native toolchain for your target platform.

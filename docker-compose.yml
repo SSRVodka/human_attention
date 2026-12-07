@@ -12,6 +12,10 @@ x-backend: &backend
     DATABASE_URL: postgresql://attention@db:5432/attention
     PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or .env}
     HUMAN_ATTENTION_CONFIG: /app/server.local.toml
+    HTTP_PROXY: ${HTTP_PROXY:-}
+    HTTPS_PROXY: ${HTTPS_PROXY:-}
+    ALL_PROXY: ${ALL_PROXY:-}
+    NO_PROXY: localhost,127.0.0.1,db,${NO_PROXY:-}
   volumes:
     - type: bind
       source: ${BACKEND_CONFIG:-./backend/server.local.toml}

@@ -131,6 +131,13 @@ class ContentCard extends StatelessWidget {
                   ),
                 if (row.summary.isNotEmpty) ...[
                   const Divider(),
+                  Text(
+                    'AI Summary',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   ExpandableAbstract(text: row.summary, label: 'summary'),
                 ],
                 Padding(
