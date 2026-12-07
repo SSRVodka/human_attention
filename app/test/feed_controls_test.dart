@@ -600,27 +600,33 @@ void main() {
     },
   );
 
-  testWidgets('wide timeline toggle persists and reclaims the rail', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    await appearance.restore();
-    tester.view.physicalSize = const Size(1400, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(MaterialApp(home: FeedScreen(api: StoredFeed(2))));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(TimelineRail), findsOneWidget);
-    await tester.tap(find.byTooltip('Hide timeline'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(TimelineRail), findsNothing);
-    final restored = Appearance();
-    await restored.restore();
-    expect(restored.timelineVisible, isFalse);
-    await tester.tap(find.byTooltip('Show timeline'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(TimelineRail), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  for (final width in [320.0, 360.0, 412.0, 1400.0]) {
+    testWidgets('timeline toggle persists and reclaims space at $width', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await appearance.restore();
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(home: FeedScreen(api: StoredFeed(2))),
+      );
+      final timeline = find.byType(width < 1000 ? TimelineStrip : TimelineRail);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(timeline, findsOneWidget);
+      await tester.tap(find.byTooltip('Hide timeline'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(TimelineRail), findsNothing);
+      expect(find.byType(TimelineStrip), findsNothing);
+      final restored = Appearance();
+      await restored.restore();
+      expect(restored.timelineVisible, isFalse);
+      await tester.tap(find.byTooltip('Show timeline'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(timeline, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }

@@ -300,9 +300,18 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             },
                           ),
                         ),
-                        StatusBadge(ai: status?.ai, phase: controller.phase),
-                        if (tab == 0 &&
-                            MediaQuery.sizeOf(context).width >= 1100)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: MediaQuery.sizeOf(context).width < 400
+                                ? 80
+                                : 120,
+                          ),
+                          child: StatusBadge(
+                            ai: status?.ai,
+                            phase: controller.phase,
+                          ),
+                        ),
+                        if (tab == 0)
                           IconButton(
                             tooltip: appearance.timelineVisible
                                 ? 'Hide timeline'
@@ -659,7 +668,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                       onPressed: controller.loadTimeline,
                       child: Text(controller.timelineError!),
                     ),
-                  if ((!wide || !appearance.timelineVisible) &&
+                  if (!wide &&
+                      appearance.timelineVisible &&
                       timelineDays.isNotEmpty &&
                       tab == 0)
                     TimelineStrip(
