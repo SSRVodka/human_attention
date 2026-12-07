@@ -255,7 +255,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
               child: Column(
                 children: [
                   Container(
-                    padding: const EdgeInsets.fromLTRB(24, 18, 16, 14),
+                    padding: MediaQuery.sizeOf(context).width < 360
+                        ? const EdgeInsets.fromLTRB(12, 18, 12, 14)
+                        : const EdgeInsets.fromLTRB(24, 18, 16, 14),
                     decoration: BoxDecoration(
                       border: Border(
                         bottom: BorderSide(color: colors.outlineVariant),
@@ -263,13 +265,13 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                     ),
                     child: Row(
                       children: [
-                        if (MediaQuery.sizeOf(context).width >= 400) ...[
-                          Icon(Icons.blur_on, color: colors.primary),
-                          const SizedBox(width: 10),
-                        ],
                         Expanded(
                           child: LayoutBuilder(
                             builder: (context, constraints) {
+                              if (constraints.maxWidth < 24) {
+                                return const SizedBox.shrink();
+                              }
+                              Widget? label;
                               final style = DefaultTextStyle.of(context).style
                                   .merge(
                                     const TextStyle(
@@ -290,13 +292,31 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                                   maxLines: 1,
                                 )..layout();
                                 final fits =
-                                    painter.width <= constraints.maxWidth;
+                                    painter.width <= constraints.maxWidth - 34;
                                 painter.dispose();
                                 if (fits) {
-                                  return Text(title, maxLines: 1, style: style);
+                                  label = Text(
+                                    title,
+                                    maxLines: 1,
+                                    style: style,
+                                  );
+                                  break;
                                 }
                               }
-                              return const SizedBox.shrink();
+                              return Row(
+                                children: [
+                                  Icon(
+                                    Icons.blur_on,
+                                    key: const ValueKey('header-brand'),
+                                    color: colors.primary,
+                                    semanticLabel: 'Human Attention',
+                                  ),
+                                  if (label != null) ...[
+                                    const SizedBox(width: 10),
+                                    label,
+                                  ],
+                                ],
+                              );
                             },
                           ),
                         ),

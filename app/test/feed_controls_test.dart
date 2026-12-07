@@ -150,6 +150,7 @@ void main() {
               expect(paragraph.didExceedMaxLines, isFalse);
             }
           }
+          expect(find.byKey(const ValueKey('header-brand')), findsOneWidget);
           expect(find.byTooltip('Filters'), findsOneWidget);
           expect(find.byTooltip('Refresh'), findsOneWidget);
           if (width == 1200) {
