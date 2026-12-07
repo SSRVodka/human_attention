@@ -471,3 +471,34 @@ def test_source_publication_dates_do_not_fall_back_to_updates():
         published="2026-12-01",
     )
     assert invalid.published is None
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_exhausted_buffer_retries_after_connection_failure(monkeypatch, recovers):
+    client = TestClient(app)
+    source = subscribe(client, "News", "https://example.org/feed")
+    rss_only()
+    with db.connect() as c:
+        c.execute(
+            "INSERT INTO source_buffers(source,cursor,exhausted) VALUES(%s,%s,true)",
+            (source, '{"etag":"previous"}'),
+        )
+    calls = []
+
+    def fetch(source, cursor, h):
+        calls.append(cursor)
+        if len(calls) == 1 or not recovers:
+            raise httpx.ConnectError("unavailable")
+        return FetchResult([], cursor, True)
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    collection.authorize("retry", "manual", collection.today())
+    for _ in range(8):
+        collection.collect_once(None)
+        with db.connect() as c:
+            c.execute("UPDATE collection_runs SET due=now()")
+    run = collection.results("retry")["sources"][0]
+    assert len(calls) == (2 if recovers else 5)
+    assert all(cursor == {"etag": "previous"} for cursor in calls)
+    assert run["state"] == ("exhausted" if recovers else "failed")
+    assert run["error"] == (None if recovers else "ConnectError; retry limit reached")

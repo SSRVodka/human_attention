@@ -41,7 +41,14 @@ def authorize(request, kind, day, fraction, context, source=None):
         for source, budget in allocations.items():
             c.execute(
                 "INSERT INTO collection_runs(request,source,day,kind,budget,state) VALUES(%s,%s,%s,%s,%s,%s)",
-                (request, source, day, kind, budget, "pending" if budget else "complete"),
+                (
+                    request,
+                    source,
+                    day,
+                    kind,
+                    budget,
+                    "pending" if budget else "complete",
+                ),
             )
 
     return {"accepted": True, "request_id": request}
@@ -103,9 +110,10 @@ def claim(day):
                 cursor.pop("topic", None)
                 cursor.pop("page", None)
             buffer.update(cursor=cursor, exhausted=False)
+        if row["calls"] == 0:
             c.execute(
-                "UPDATE source_buffers SET cursor=%s,exhausted=false WHERE source=%s",
-                (Jsonb(cursor), source.id),
+                "UPDATE source_buffers SET cursor=%s,exhausted=%s WHERE source=%s",
+                (Jsonb(buffer["cursor"]), buffer["exhausted"], source.id),
             )
         priority = trending and not (buffer["cursor"] or {}).get("trending_done")
         fetch = bool(
@@ -155,13 +163,15 @@ def finish(claim, result, failure, day):
             return  # Settings reset the old buffer; retry using current configuration.
         if failure:
             error, delay = failure
+            terminal = claim.source.kind == "x" or run["calls"] >= request_limit(
+                claim.source.kind
+            )
+            if terminal:
+                error = error.replace("retry scheduled", "retry limit reached")
             c.execute(
                 "UPDATE collection_runs SET attempts=attempts+1,state=%s,error=%s,due=now()+%s*interval '1 second' WHERE id=%s",
                 (
-                    "failed"
-                    if claim.source.kind == "x"
-                    or run["calls"] >= request_limit(claim.source.kind)
-                    else "pending",
+                    "failed" if terminal else "pending",
                     error,
                     delay,
                     claim.id,

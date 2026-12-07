@@ -1,5 +1,6 @@
 import hashlib
 import io
+import httpx
 from PIL import Image, ImageOps
 from ..adapters import sources
 from ..domain.contracts import ApplicationError
@@ -47,7 +48,13 @@ def thumbnail(item_id, retry=False):
                         if len(body) > 20 * 1024 * 1024:
                             raise ValueError("Thumbnail exceeds 20 MiB")
             encoded, mime = encode_preview(bytes(body))
-        except Exception:
+        except Exception as exc:
+            if (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code in (401, 403)
+                and store.omit_news_preview(item_id)
+            ):
+                raise ApplicationError(404, "Image URL unavailable") from exc
             error = "Preview unavailable; retry or open the source."
             store.save(key, error=error)
             raise ApplicationError(502, error)

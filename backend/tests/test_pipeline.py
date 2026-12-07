@@ -675,3 +675,35 @@ def test_lazy_cache_concurrency_persistence_retry_eviction_and_original(monkeypa
     failed = False
     assert api.get("/items/wallpaper:2/thumbnail?retry=true").status_code == 200
     assert len(requests) == count + 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503, "timeout"])
+def test_lazy_news_preview_denial_updates_existing_cards(monkeypatch, status):
+    from human_attention.application import media
+    from human_attention.domain.contracts import ApplicationError
+
+    seed(1)
+    with db.connect() as c:
+        c.execute(
+            "UPDATE items SET data=data || %s WHERE id='github:0'",
+            (Jsonb({"kind": "article", "image": "https://example.org/image"}),),
+        )
+    stamp = feed.updates(None)["watermark"]
+
+    def respond(request):
+        if status == "timeout":
+            raise httpx.ReadTimeout("timeout", request=request)
+        return httpx.Response(status)
+
+    monkeypatch.setattr(
+        sources, "client", lambda: httpx.Client(transport=httpx.MockTransport(respond))
+    )
+    with pytest.raises(ApplicationError):
+        media.thumbnail("github:0")
+    denied = status in (401, 403)
+    card = feed.page()["items"][0]
+    assert bool(card.get("image")) == (not denied)
+    changes = feed.updates(stamp)["items"]
+    assert len(changes) == int(denied)
+    if denied:
+        assert not changes[0].get("image")

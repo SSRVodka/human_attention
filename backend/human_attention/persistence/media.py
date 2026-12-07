@@ -13,6 +13,22 @@ def image_url(item, field):
     return url
 
 
+def omit_news_preview(item):
+    with db.connect() as c:
+        row = c.execute(
+            """UPDATE items SET data=data-'image'
+            WHERE id=%s AND data->>'kind'='article' RETURNING id""",
+            (item,),
+        ).fetchone()
+        if row:
+            c.execute(
+                """INSERT INTO publications(item,ready) VALUES(%s,true)
+                ON CONFLICT(item) DO UPDATE SET changed=clock_timestamp()""",
+                (item,),
+            )
+        return bool(row)
+
+
 @contextmanager
 def lock(key):
     # Session lock coalesces misses while allowing network I/O outside a transaction.
