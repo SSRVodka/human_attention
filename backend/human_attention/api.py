@@ -1,12 +1,20 @@
 from contextlib import asynccontextmanager
+import logging
+import time
+from uuid import uuid4
+from .observability import configure, event, failure
+
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import FastAPI, Request, Query
+from fastapi import FastAPI, Request, Query, Depends
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .domain.contracts import (
     ApplicationError,
+    FeedFilter,
+    SourceKind,
+    SearchRequest,
     Feedback,
     Refresh,
     Settings,
@@ -18,13 +26,49 @@ from .persistence import database
 from .application import collection, feed, media, subscriptions
 
 
+log = logging.getLogger(__name__)
+
+
 @asynccontextmanager
 async def lifespan(app):
+    configure()
     database.initialize()
+    event(log, "api_started")
     yield
+    event(log, "api_stopped")
 
 
 app = FastAPI(title="Human Attention", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def request_log(request, call_next):
+    start = time.monotonic()
+    rid = uuid4().hex
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        failure(log, "api_failed", exc, request_id=rid, method=request.method)
+        response = JSONResponse(
+            status_code=500, content={"detail": "Internal error", "request_id": rid}
+        )
+    elapsed = round((time.monotonic() - start) * 1000)
+    route = getattr(request.scope.get("route"), "path", "unmatched")
+    event(
+        log,
+        "api_request",
+        level=logging.WARNING
+        if response.status_code >= 400 or elapsed >= 1000
+        else logging.DEBUG,
+        limited=response.status_code >= 400 or elapsed >= 1000,
+        request_id=rid,
+        method=request.method,
+        route=route,
+        status=response.status_code,
+        elapsed_ms=elapsed,
+    )
+    response.headers["X-Request-ID"] = rid
+    return response
 
 
 @app.exception_handler(ApplicationError)
@@ -32,19 +76,36 @@ async def application_error(request: Request, exc: ApplicationError):
     return JSONResponse(status_code=exc.status, content={"detail": exc.message})
 
 
+def filter_params(
+    sources: list[SourceKind] = Query(default=[]),
+    minimum: int = Query(0, ge=0, le=100),
+    unscored: bool = True,
+    rating: int = Query(0, ge=0, le=5),
+):
+    return FeedFilter(
+        sources=sources, minimum=minimum, unscored=unscored, rating=rating
+    )
+
+
 @app.get("/feed")
 def get_feed(
     cursor: str | None = None,
     start_day: str | None = None,
-    minimum: int = Query(0, ge=0, le=100),
-    unscored: bool = True,
+    filters: FeedFilter = Depends(filter_params),
 ):
-    return feed.page(cursor, start_day, minimum, unscored)
+    return feed.page(cursor, start_day, filters=filters)
 
 
 @app.get("/timeline")
-def timeline(minimum: int = Query(0, ge=0, le=100), unscored: bool = True):
-    return feed.timeline(minimum, unscored)
+def timeline(filters: FeedFilter = Depends(filter_params)):
+    return feed.timeline(filters=filters)
+
+
+@app.post("/search")
+def search(body: SearchRequest):
+    from .application import search
+
+    return search.query(body)
 
 
 @app.patch("/items/{item_id:path}")
@@ -53,8 +114,8 @@ def feedback(item_id: str, body: Feedback):
 
 
 @app.get("/saved")
-def saved():
-    return feed.saved()
+def saved(filters: FeedFilter = Depends(filter_params)):
+    return feed.saved(filters)
 
 
 @app.get("/status")

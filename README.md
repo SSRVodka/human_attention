@@ -38,9 +38,10 @@ Edit the TOML for your sources, schedule, and optional AI endpoints. Create a ro
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-long-random-password
+MEILISEARCH_KEY=replace-with-a-random-key-at-least-16-bytes
 ```
 
-Then start PostgreSQL, the API, and both workers:
+Then start PostgreSQL, Meilisearch, the API, and collection, AI, and search workers:
 
 ```sh
 docker compose up -d --build
@@ -56,12 +57,54 @@ Credentials stay outside the image, and the TOML is mounted read-only. If its ow
 UID/GID 1000, set `BACKEND_UID` and `BACKEND_GID` accordingly.
 
 ```sh
-docker compose logs -f api collection ai
-docker compose restart api collection ai  # Reload edited TOML
+docker compose logs -f api collection ai search
+docker compose restart api collection ai search  # Reload edited TOML
 docker compose down                       # Keep database data
 ```
 
-For an optional outbound proxy, set `HTTP_PROXY`, `HTTPS_PROXY`, and/or `ALL_PROXY` in the shell or root `.env`; Compose passes them to the API and both workers. Unset values use direct connections. Use an HTTP proxy URL for `HTTP_PROXY` and `HTTPS_PROXY`. Add local model/API addresses to `NO_PROXY`; Compose always includes `localhost`, `127.0.0.1`, and `db` for internal traffic. The proxy must be reachable from the containers: `127.0.0.1` refers to each container, so use the proxy host's reachable address instead. After changing these variables, run `docker compose up -d` to recreate affected services.
+For an optional outbound proxy, set `HTTP_PROXY`, `HTTPS_PROXY`, and/or `ALL_PROXY` in the shell or root `.env`; Compose passes them to the API and workers. Unset values use direct connections. Use an HTTP proxy URL for `HTTP_PROXY` and `HTTPS_PROXY`. Add local model/API addresses to `NO_PROXY`; Compose always includes `localhost`, `127.0.0.1`, `db`, and `meilisearch` for internal traffic. The proxy must be reachable from the containers: `127.0.0.1` refers to each container, so use the proxy host's reachable address instead. After changing these variables, run `docker compose up -d` to recreate affected services.
+
+## Search and backend logs
+
+Search covers stored titles, article text, and AI summaries, including items outside the
+loaded feed. Filters support source types, AI score, and user stars; unrated items remain
+included. Search uses all query terms, prefixes, and typo tolerance. Use up to 10 words
+or Chinese characters and 200 characters overall. Results show the newest publications
+first, in a fixed window of up to 1,000 matches; narrow the query to see a smaller set.
+
+Meilisearch 1.16.0 stores its index in the `search-data` volume. Compose keeps it internal,
+limits the container to 1 GiB, and allocates 512 MiB and two threads for indexing.
+PostgreSQL remains authoritative. The search worker creates the initial index and then
+processes committed changes; ordinary restarts keep the index and resume pending work.
+Search reports when indexing is pending. Other app functions continue during an engine outage.
+
+To rebuild from PostgreSQL during a search maintenance window:
+
+```sh
+docker compose stop search
+docker compose run --rm search python -m human_attention.worker --role search --rebuild
+docker compose start search
+```
+
+For a native backend, configure `MEILISEARCH_URL` and `MEILISEARCH_KEY` in the server TOML,
+include the search host in `NO_PROXY`, and run `python -m human_attention.worker --role search`
+as a separate service. Stop that worker before running the same command with `--rebuild`.
+For engine upgrades, back up PostgreSQL and follow the engine's version-specific upgrade
+instructions; a clean search index can be rebuilt from PostgreSQL. Keep the tested engine
+version pinned until the upgrade has been checked.
+
+`LOG_LEVEL = "INFO"` in the server TOML is the default. `DEBUG` adds request timings and
+indexing details. An environment variable of the same name overrides TOML; restart the
+API and workers after changing it. Logs are single-line JSON with UTC timestamps,
+event names, durations, counts, and relevant request/run identifiers. Repeated failures
+are summarized; queries, credentials, prompts, and article bodies are omitted.
+
+```sh
+# Native development deployment
+journalctl -u human-attention-api -u human-attention-collection -u human-attention-ai -u human-attention-search -f
+# Compose deployment
+docker compose logs --tail=100 -f api collection ai search
+```
 
 ## Run the client for development
 

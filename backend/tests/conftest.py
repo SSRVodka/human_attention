@@ -15,6 +15,8 @@ def database(monkeypatch):
     monkeypatch.setenv("COLLECTION_TIMES", "")
     db.initialize()
     with db.connect() as c:
+        c.execute("TRUNCATE search_pending,search_sessions")
+        c.execute("UPDATE search_state SET initialized=false")
         c.execute("TRUNCATE sources CASCADE")
         c.execute("TRUNCATE providers")
         c.execute("TRUNCATE provider_budgets")

@@ -2,7 +2,7 @@ from ..persistence import feed as store
 from ..adapters import ai, sources
 
 
-def page(cursor=None, start_day=None, minimum=0, unscored=True):
+def page(cursor=None, start_day=None, minimum=0, unscored=True, filters=None):
     from ..domain.contracts import ApplicationError
 
     try:
@@ -16,11 +16,12 @@ def page(cursor=None, start_day=None, minimum=0, unscored=True):
         start_day,
         minimum,
         unscored,
+        filters,
     )
 
 
-def timeline(minimum=0, unscored=True):
-    return store.timeline(sources.image_exclusions(), minimum, unscored)
+def timeline(minimum=0, unscored=True, filters=None):
+    return store.timeline(sources.image_exclusions(), minimum, unscored, filters)
 
 
 def updates(since):
@@ -39,8 +40,8 @@ def feedback(item, body):
     return store.feedback(item, body.saved, body.disliked, body.viewed)
 
 
-def saved():
-    return store.saved()
+def saved(filters=None):
+    return store.saved(filters)
 
 
 def export_ratings():

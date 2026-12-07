@@ -180,7 +180,11 @@ def finish(claim, result, failure, day):
             c.execute(
                 "UPDATE sources SET error=%s WHERE id=%s", (error, claim.source.id)
             )
-            return
+            return {
+                "state": "failed" if terminal else "pending",
+                "request_id": run["request"],
+                "retry_seconds": 0 if terminal else delay,
+            }
         staged = (
             [item.model_dump() for item in result.items] if result else claim.staged
         )
@@ -199,6 +203,7 @@ def finish(claim, result, failure, day):
                 ("; ".join(result.diagnostics) or None, claim.source.id),
             )
         left, added = allowance(c, run), 0
+        candidates = len(staged)
         while staged and added < left:
             row = staged.pop(0)
             from ..domain.pipeline import fresh
@@ -230,6 +235,13 @@ def finish(claim, result, failure, day):
             "UPDATE collection_runs SET collected=collected+%s,state=%s,error=NULL WHERE id=%s",
             (added, state, claim.id),
         )
+        return {
+            "admitted": added,
+            "request_id": run["request"],
+            "state": state,
+            "buffered": len(staged),
+            "skipped": candidates - len(staged) - added,
+        }
 
 
 def publish():

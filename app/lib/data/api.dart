@@ -35,6 +35,10 @@ class Api {
     final response = await request.close().timeout(const Duration(seconds: 30));
     final text = await utf8.decoder.bind(response).join();
     if (response.statusCode >= 400) {
+      if (path == '/search' && [400, 410, 503].contains(response.statusCode)) {
+        final detail = jsonDecode(text)['detail'];
+        if (detail is String) throw HttpException(detail);
+      }
       throw HttpException(
         'Request failed (${response.statusCode}). ${response.statusCode == 409
             ? 'Settings changed. Reload and review the latest values.'

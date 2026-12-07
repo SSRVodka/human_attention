@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:human_attention/data/api.dart';
+import 'package:human_attention/data/feed_filters.dart';
 import 'package:human_attention/data/models.dart';
 import 'package:human_attention/data/repository.dart';
 import 'package:human_attention/features/feed/feed_controller.dart';
@@ -20,8 +21,10 @@ class MemoryRepository extends Repository {
   @override
   Future<List<String>> timeline(int minimum, bool unscored) async => [day];
   @override
-  Future<FeedPage> pageFrom(String? day, int minimum, bool unscored) =>
-      updates('start');
+  Future<FeedPage> filteredPage(String? cursor, FeedFilters filters) =>
+      filters.active ? updates('start') : page(cursor);
+  @override
+  Future<List<String>> filteredTimeline(FeedFilters filters) async => [day];
   @override
   Future<void> analyze(String id) async {
     analyses++;

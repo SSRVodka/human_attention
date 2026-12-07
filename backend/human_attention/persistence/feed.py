@@ -9,7 +9,7 @@ from .pipeline import busy
 from ..domain.pipeline import local_day
 from .. import config
 from ..domain.ordering import mix
-from ..domain.contracts import ApplicationError
+from ..domain.contracts import ApplicationError, FeedFilter
 
 
 def encode(session, position, scope):
@@ -27,7 +27,9 @@ def decode(cursor):
         parts = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
         session, position = parts[:2]
         scope = parts[2] if len(parts) == 3 else [None, 0, True]
-        validate_scope(*scope)
+        validate_scope(*scope[:3])
+        if len(scope) == 4:
+            FeedFilter.model_validate(scope[3])
         if type(position) is not int or position < 0:
             raise ValueError()
         return UUID(session), position, scope
@@ -46,23 +48,40 @@ def validate_scope(day, minimum, unscored):
         raise ValueError("Invalid quality filter")
 
 
-def eligibility(exclusions, minimum=0, unscored=True):
+def criteria(filters):
     return (
-        """(s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)
-        AND (s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
-          AND COALESCE(i.data->>'image','') !~* %s))
+        """(cardinality(%s::text[])=0 OR s.kind=ANY(%s))
         AND (CASE WHEN a.result->>'quality' IS NULL THEN %s
-          ELSE (a.result->>'quality')::numeric >= %s END)""",
-        (*exclusions, unscored, minimum),
+          ELSE (a.result->>'quality')::numeric >= %s END)
+        AND (rt.score IS NULL OR rt.score >= %s)""",
+        (
+            filters.sources,
+            filters.sources,
+            filters.unscored,
+            filters.minimum,
+            filters.rating,
+        ),
     )
 
 
-def timeline(exclusions, minimum=0, unscored=True):
-    where, params = eligibility(exclusions, minimum, unscored)
+def eligibility(exclusions, minimum=0, unscored=True, filters=None):
+    extra, values = criteria(filters or FeedFilter(minimum=minimum, unscored=unscored))
+    return (
+        """(s.config->>'enabled')::boolean AND NOT i.disliked AND COALESCE(p.ready,true)
+        AND (s.kind<>'wallpaper' OR (COALESCE(i.data->>'image_provider','')<>ALL(%s)
+          AND COALESCE(i.data->>'image','') !~* %s)) AND """
+        + extra,
+        (*exclusions, *values),
+    )
+
+
+def timeline(exclusions, minimum=0, unscored=True, filters=None):
+    where, params = eligibility(exclusions, minimum, unscored, filters)
     with db.connect() as c:
         rows = c.execute(
             f"""SELECT DISTINCT i.collection_day FROM items i JOIN sources s ON s.id=i.source
             LEFT JOIN publications p ON p.item=i.id LEFT JOIN item_analysis a ON a.item=i.id
+            LEFT JOIN ratings rt ON rt.item=i.id
             WHERE {where} ORDER BY i.collection_day DESC NULLS LAST""",
             params,
         ).fetchall()
@@ -73,8 +92,11 @@ def timeline(exclusions, minimum=0, unscored=True):
     }
 
 
-def page(cursor, model, exclusions, start_day=None, minimum=0, unscored=True):
-    scope = [start_day, minimum, unscored]
+def page(
+    cursor, model, exclusions, start_day=None, minimum=0, unscored=True, filters=None
+):
+    filters = filters or FeedFilter(minimum=minimum, unscored=unscored)
+    scope = [start_day, filters.minimum, filters.unscored, filters.model_dump()]
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         phase = busy(c)
@@ -88,8 +110,13 @@ def page(cursor, model, exclusions, start_day=None, minimum=0, unscored=True):
                 "INSERT INTO sessions DEFAULT VALUES RETURNING id"
             ).fetchone()["id"]
             position = 0
-        start_day, minimum, unscored = scope
-        where, params = eligibility(exclusions, minimum, unscored)
+        start_day, minimum, unscored = scope[:3]
+        filters = (
+            FeedFilter.model_validate(scope[3])
+            if len(scope) == 4
+            else FeedFilter(minimum=minimum, unscored=unscored)
+        )
+        where, params = eligibility(exclusions, minimum, unscored, filters)
         if not c.execute(
             "SELECT id FROM sessions WHERE id=%s FOR UPDATE", (session,)
         ).fetchone():
@@ -103,9 +130,12 @@ def page(cursor, model, exclusions, start_day=None, minimum=0, unscored=True):
             # Membership stays stable; mutable annotations are overlaid from current records.
             ids = [r["id"] for r in payload["items"]]
             current = {
-                r["id"]: r for r in annotations(c, ids=ids, exclusions=exclusions)
+                r["id"]: r
+                for r in annotations(c, ids=ids, exclusions=exclusions, filters=filters)
             }
-            payload["items"] = [current.get(r["id"], r) for r in payload["items"]]
+            payload["items"] = [
+                current[r["id"]] for r in payload["items"] if r["id"] in current
+            ]
             return {**payload, "activity": activity, "day": day}
         if (
             position
@@ -201,7 +231,9 @@ def card(row):
     }
 
 
-def annotations(c, ids=None, since=None, saved=False, exclusions=([], "(?!)")):
+def annotations(
+    c, ids=None, since=None, saved=False, exclusions=([], "(?!)"), filters=None
+):
     rows = c.execute(
         """SELECT i.*,a.result,a.state analysis_state,rt.score rating,q.request refresh_id,q.kind trigger,
           s.kind source_kind FROM items i JOIN sources s ON s.id=i.source
@@ -216,7 +248,8 @@ def annotations(c, ids=None, since=None, saved=False, exclusions=([], "(?!)")):
           ORDER BY i.collection_day DESC NULLS LAST,i.batch DESC NULLS LAST,i.id""",
         (ids, ids, saved, saved, saved, *exclusions, since, since),
     ).fetchall()
-    return [card(r) for r in rows]
+    cards = [card(r) for r in rows]
+    return [r for r in cards if filters is None or filters.matches(r)]
 
 
 def updates(since, model, exclusions):
@@ -247,6 +280,6 @@ def feedback(item, saved, disliked, viewed):
     return {"ok": True}
 
 
-def saved():
+def saved(filters=None):
     with db.connect() as c:
-        return {"items": annotations(c, saved=True)}
+        return {"items": annotations(c, saved=True, filters=filters)}

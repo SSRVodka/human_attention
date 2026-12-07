@@ -24,11 +24,8 @@ class ItemContextMenu extends StatelessWidget {
       items: [
         const PopupMenuItem(value: 'link', child: Text('Copy link')),
         const PopupMenuItem(value: 'content', child: Text('Copy content')),
-        PopupMenuItem(
-          value: 'summary',
-          enabled: item.summary.isNotEmpty,
-          child: const Text('Copy AI summary'),
-        ),
+        if (item.summary.isNotEmpty)
+          const PopupMenuItem(value: 'summary', child: Text('Copy AI summary')),
         const PopupMenuItem(value: 'select', child: Text('Select')),
       ],
     );

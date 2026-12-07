@@ -8,7 +8,7 @@ import 'package:human_attention/features/feed/saved_list.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('absent AI summary disables its copy action', (tester) async {
+  testWidgets('absent AI summary omits its copy action', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -21,14 +21,7 @@ void main() {
     );
     await tester.longPress(find.text('Plain story'));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<PopupMenuItem<String>>(
-            find.widgetWithText(PopupMenuItem<String>, 'Copy AI summary'),
-          )
-          .enabled,
-      false,
-    );
+    expect(find.text('Copy AI summary'), findsNothing);
   });
   for (final list in [false, true]) {
     testWidgets('copy and Select on ${list ? 'Saved list' : 'card'}', (

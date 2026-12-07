@@ -150,7 +150,7 @@ void main() {
               expect(paragraph.didExceedMaxLines, isFalse);
             }
           }
-          expect(find.byTooltip('Filter quality'), findsOneWidget);
+          expect(find.byTooltip('Filters'), findsOneWidget);
           expect(find.byTooltip('Refresh'), findsOneWidget);
           if (width == 1200) {
             expect(find.text('human attention'), findsOneWidget);

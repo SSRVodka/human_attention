@@ -72,3 +72,53 @@ CREATE OR REPLACE VIEW item_analysis AS
    max(state) FILTER (WHERE task='summary') state,
    max(changed) changed
  FROM analysis_jobs GROUP BY item;
+
+
+CREATE SEQUENCE IF NOT EXISTS search_revision;
+CREATE TABLE IF NOT EXISTS search_pending (
+ item text PRIMARY KEY, revision bigint NOT NULL DEFAULT nextval('search_revision'),
+ changed timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE INDEX IF NOT EXISTS search_pending_order ON search_pending(changed,item);
+CREATE TABLE IF NOT EXISTS search_state (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), initialized boolean NOT NULL DEFAULT false);
+INSERT INTO search_state DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS search_sessions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), created timestamptz NOT NULL DEFAULT now(),
+ filters jsonb NOT NULL, saved boolean NOT NULL, hits jsonb NOT NULL, capped boolean NOT NULL);
+
+CREATE OR REPLACE FUNCTION queue_search_item() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE key text;
+BEGIN
+ IF TG_TABLE_NAME='items' THEN
+   IF TG_OP='UPDATE' AND NEW.data=OLD.data AND NEW.source=OLD.source
+      AND NEW.saved=OLD.saved AND NEW.disliked=OLD.disliked AND NEW.published IS NOT DISTINCT FROM OLD.published THEN
+     RETURN NULL;
+   END IF;
+   key := CASE WHEN TG_OP='DELETE' THEN OLD.id ELSE NEW.id END;
+ ELSE
+   IF TG_TABLE_NAME='analysis_jobs' AND TG_OP='UPDATE' THEN
+     IF NEW.result IS NOT DISTINCT FROM OLD.result THEN RETURN NULL; END IF;
+   END IF;
+   key := CASE WHEN TG_OP='DELETE' THEN OLD.item ELSE NEW.item END;
+ END IF;
+ INSERT INTO search_pending(item) VALUES(key) ON CONFLICT(item)
+ DO UPDATE SET revision=nextval('search_revision'),changed=clock_timestamp();
+ RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER items_search AFTER INSERT OR UPDATE OR DELETE ON items
+ FOR EACH ROW EXECUTE FUNCTION queue_search_item();
+CREATE OR REPLACE TRIGGER analysis_search AFTER INSERT OR UPDATE OR DELETE ON analysis_jobs
+ FOR EACH ROW EXECUTE FUNCTION queue_search_item();
+CREATE OR REPLACE TRIGGER publications_search AFTER INSERT OR UPDATE OR DELETE ON publications
+ FOR EACH ROW EXECUTE FUNCTION queue_search_item();
+CREATE OR REPLACE TRIGGER ratings_search AFTER INSERT OR UPDATE OR DELETE ON ratings
+ FOR EACH ROW EXECUTE FUNCTION queue_search_item();
+CREATE OR REPLACE FUNCTION queue_search_source() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.config IS NOT DISTINCT FROM OLD.config THEN RETURN NULL; END IF;
+ INSERT INTO search_pending(item) SELECT id FROM items WHERE source=NEW.id
+ ON CONFLICT(item) DO UPDATE SET revision=nextval('search_revision'),changed=clock_timestamp();
+ RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER sources_search AFTER UPDATE ON sources
+ FOR EACH ROW EXECUTE FUNCTION queue_search_source();

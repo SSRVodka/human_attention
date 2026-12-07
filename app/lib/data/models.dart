@@ -24,6 +24,7 @@ class FeedItem {
       title = json['title'] as String? ?? '',
       url = json['url'] as String? ?? '',
       text = json['text'] as String? ?? '',
+      excerpt = json['excerpt'] as String? ?? '',
       author = json['author'] as String? ?? '',
       language = json['language'] as String? ?? '',
       sourceName = json['source_name'] as String?,
@@ -51,7 +52,7 @@ class FeedItem {
   final String kind;
   final String title;
   final String url;
-  final String text;
+  final String text, excerpt;
   final String author;
   final String language;
   final String? sourceName;

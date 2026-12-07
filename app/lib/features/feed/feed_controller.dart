@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
+import '../../data/feed_filters.dart';
 import '../../data/repository.dart';
 import 'feed_order.dart';
 
@@ -18,25 +19,23 @@ class FeedController extends ChangeNotifier {
   String? cursor, watermark, error, refreshId;
   bool busy = false, exhausted = false, refreshing = false, checking = false;
   String phase = 'idle';
-  int minimumQuality = 0;
-  bool includeUnscored = true;
-  List<FeedItem> get visibleItems => items
-      .where(
-        (r) => r.relevance == null
-            ? includeUnscored
-            : r.relevance! >= minimumQuality,
-      )
-      .toList();
-  Future<void> filter(int minimum, bool unscored) async {
-    minimumQuality = minimum;
-    includeUnscored = unscored;
+  FeedFilters filters = const FeedFilters();
+  int get minimumQuality => filters.qualityEnabled ? filters.minimum : 0;
+  bool get includeUnscored => !filters.qualityEnabled || filters.unscored;
+  List<FeedItem> get visibleItems => items.where(filters.matches).toList();
+  List<FeedItem> get visibleSaved => saved.where(filters.matches).toList();
+  Future<void> filter(int minimum, bool unscored) => applyFilters(
+    FeedFilters(qualityEnabled: true, minimum: minimum, unscored: unscored),
+  );
+  Future<void> applyFilters(FeedFilters value) async {
+    filters = value;
     await load(refresh: true);
   }
 
   Future<void> loadTimeline() async {
     final request = ++_indexGeneration;
     try {
-      final result = await repository.timeline(minimumQuality, includeUnscored);
+      final result = await repository.filteredTimeline(filters);
       if (_disposed || request != _indexGeneration) return;
       days = result;
       timelineError = null;
@@ -79,9 +78,7 @@ class FeedController extends ChangeNotifier {
     error = null;
     changed();
     try {
-      final page = cursor == null && (minimumQuality != 0 || !includeUnscored)
-          ? await repository.pageFrom(null, minimumQuality, includeUnscored)
-          : await repository.page(cursor);
+      final page = await repository.filteredPage(cursor, filters);
       if (_disposed || current != _generation) return;
       final known = items.map((r) => r.id).toSet();
       items.addAll(page.items.where((r) => known.add(r.id)));
@@ -207,7 +204,14 @@ class FeedController extends ChangeNotifier {
 
   Future<void> rate(FeedItem item, int score) async {
     await repository.rate(item.id, score);
-    item.rating = score;
+    for (final row in {
+      ...items,
+      ...saved,
+      item,
+    }.where((r) => r.id == item.id)) {
+      row.rating = score;
+    }
+    loadTimeline();
     changed();
   }
 }

@@ -17,6 +17,8 @@ import 'content_card.dart';
 import 'timeline_rail.dart';
 import 'saved_list.dart';
 import 'status_badge.dart';
+import 'filter_panel.dart';
+import 'search_panel.dart';
 
 class FeedScreen extends StatefulWidget {
   const FeedScreen({super.key, this.api});
@@ -37,7 +39,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   final viewed = <String>{};
   final dayKeys = <String, GlobalKey>{};
   List<FeedItem> get items => controller.visibleItems;
-  List<FeedItem> get saved => controller.saved;
+  List<FeedItem> get saved => controller.visibleSaved;
   ServerStatus? get status => settings.status;
   bool get busy => controller.busy;
   bool get exhausted => controller.exhausted;
@@ -261,8 +263,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.blur_on, color: colors.primary),
-                        const SizedBox(width: 10),
+                        if (MediaQuery.sizeOf(context).width >= 400) ...[
+                          Icon(Icons.blur_on, color: colors.primary),
+                          const SizedBox(width: 10),
+                        ],
                         Expanded(
                           child: LayoutBuilder(
                             builder: (context, constraints) {
@@ -318,39 +322,39 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               restoreAnchor(savedAnchor);
                             },
                           ),
-                        PopupMenuButton<int>(
-                          tooltip: 'Filter quality',
-                          icon: const Icon(Icons.filter_list),
-                          onSelected: (v) {
-                            dayNavigation++;
-                            navigatingDay = false;
-                            anchor = null;
-                            if (scroll.hasClients) scroll.jumpTo(0);
-                            controller.filter(
-                              v < 0 ? controller.minimumQuality : v,
-                              v < 0
-                                  ? !controller.includeUnscored
-                                  : controller.includeUnscored,
-                            );
-                          },
-                          itemBuilder: (_) => [
-                            for (final v in [0, 50, 70, 90])
-                              PopupMenuItem(
-                                value: v,
-                                child: Text(
-                                  v == 0 ? 'All scores' : 'Quality ≥ $v',
-                                ),
-                              ),
-                            PopupMenuItem(
-                              value: -1,
-                              child: Text(
-                                controller.includeUnscored
-                                    ? 'Hide unscored'
-                                    : 'Include unscored',
-                              ),
+                        if (tab != 2) ...[
+                          IconButton(
+                            tooltip: 'Search',
+                            icon: const Icon(Icons.search),
+                            onPressed: () => showSearchPanel(
+                              context,
+                              repository,
+                              controller.filters,
+                              tab == 1,
+                              open,
                             ),
-                          ],
-                        ),
+                          ),
+                          IconButton(
+                            tooltip: 'Filters',
+                            icon: Icon(
+                              controller.filters.active
+                                  ? Icons.filter_alt
+                                  : Icons.filter_alt_outlined,
+                            ),
+                            onPressed: () async {
+                              final filters = await showFilters(
+                                context,
+                                controller.filters,
+                              );
+                              if (filters == null || !mounted) return;
+                              dayNavigation++;
+                              navigatingDay = false;
+                              anchor = null;
+                              if (scroll.hasClients) scroll.jumpTo(0);
+                              await controller.applyFilters(filters);
+                            },
+                          ),
+                        ],
                         IconButton(
                           tooltip: 'Refresh',
                           onPressed: refreshing || controller.phase != 'idle'

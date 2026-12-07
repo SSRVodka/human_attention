@@ -237,7 +237,7 @@ class ContentCard extends StatelessWidget {
                       PopupMenuButton<int>(
                         tooltip: row.rating == null
                             ? 'Rate usefulness'
-                            : 'Your rating: ${row.rating}/5',
+                            : '${row.rating} stars',
                         onSelected: onRating,
                         icon: Icon(
                           row.rating == null ? Icons.star_outline : Icons.star,

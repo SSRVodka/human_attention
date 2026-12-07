@@ -1,5 +1,5 @@
 # First copy backend/server.example.toml to backend/server.local.toml and configure it.
-# Set POSTGRES_PASSWORD in the shell or a root .env file, then:
+# Set POSTGRES_PASSWORD and MEILISEARCH_KEY in the shell or a root .env file, then:
 # docker compose up -d --build
 # API_BIND defaults to loopback; set it to a LAN address for other devices.
 x-backend: &backend
@@ -12,10 +12,12 @@ x-backend: &backend
     DATABASE_URL: postgresql://attention@db:5432/attention
     PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or .env}
     HUMAN_ATTENTION_CONFIG: /app/server.local.toml
+    MEILISEARCH_URL: http://meilisearch:7700
+    MEILISEARCH_KEY: ${MEILISEARCH_KEY:?Set MEILISEARCH_KEY in the environment or .env}
     HTTP_PROXY: ${HTTP_PROXY:-}
     HTTPS_PROXY: ${HTTPS_PROXY:-}
     ALL_PROXY: ${ALL_PROXY:-}
-    NO_PROXY: localhost,127.0.0.1,db,${NO_PROXY:-}
+    NO_PROXY: localhost,127.0.0.1,db,meilisearch,${NO_PROXY:-}
   volumes:
     - type: bind
       source: ${BACKEND_CONFIG:-./backend/server.local.toml}
@@ -28,6 +30,20 @@ x-backend: &backend
       condition: service_healthy
 
 services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.16.0
+    restart: unless-stopped
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILISEARCH_KEY:?Set MEILISEARCH_KEY in the environment or .env}
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MAX_INDEXING_MEMORY: 512MiB
+      MEILI_MAX_INDEXING_THREADS: "2"
+      MEILI_LOG_LEVEL: WARN
+    mem_limit: 1g
+    volumes:
+      - search-data:/meili_data
+
   db:
     image: postgres:17
     restart: unless-stopped
@@ -63,5 +79,10 @@ services:
     <<: *backend
     command: ["python", "-m", "human_attention.worker", "--role", "ai"]
 
+  search:
+    <<: *backend
+    command: ["python", "-m", "human_attention.worker", "--role", "search"]
+
 volumes:
+  search-data:
   postgres-data:

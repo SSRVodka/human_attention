@@ -1,3 +1,7 @@
+import logging
+import time
+from ..observability import event, failure as log_failure, recovered
+
 from .. import config as runtime
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -6,6 +10,9 @@ from ..adapters import sources
 from ..domain.contracts import ContentItem
 from ..persistence import collection as store
 from .retry import retry
+
+
+log = logging.getLogger(__name__)
 
 
 def config():
@@ -40,7 +47,16 @@ def authorize(request, kind, day, source=None, slot=None):
     fraction = (sum(t <= slot for t in times), len(times)) if times else (1, 1)
     from ..adapters.ai.tasks import context
 
-    return store.authorize(request, kind, day, fraction, context(), source)
+    result = store.authorize(request, kind, day, fraction, context(), source)
+    event(
+        log,
+        "collection_authorized",
+        request_id=request,
+        kind=kind,
+        source=source,
+        accepted=result.get("accepted"),
+    )
+    return result
 
 
 def schedule(previous, now):
@@ -54,8 +70,10 @@ def schedule(previous, now):
         local = minute.astimezone(zone)
         if local.strftime("%H:%M") in settings["times"]:
             authorize(
-                f"scheduled:{local.date()}:{local:%H:%M}", "scheduled", local.date(),
-                slot=local.strftime("%H:%M")
+                f"scheduled:{local.date()}:{local:%H:%M}",
+                "scheduled",
+                local.date(),
+                slot=local.strftime("%H:%M"),
             )
         minute += timedelta(minutes=1)
 
@@ -65,6 +83,7 @@ def collect_once(client):
     if run is None:
         store.publish()
         return False
+    start = time.monotonic()
     result = None
     failure = None
     if run.fetch:
@@ -72,6 +91,15 @@ def collect_once(client):
             result = sources.fetch(run.source, run.cursor, client)
         except Exception as exc:
             failure = retry(exc, run.attempts)
+            log_failure(
+                log,
+                "source_fetch_failed",
+                exc,
+                source=run.source.id,
+                run=run.id,
+                attempt=run.attempts + 1,
+                retry_seconds=failure[1],
+            )
             if run.source.kind == "x":
                 failure = (
                     failure[0].replace(
@@ -100,7 +128,19 @@ def collect_once(client):
             staged = [ContentItem.model_validate(row) for row in run.staged]
             sources.omit_denied_previews(staged, client)
             run.staged = [row.model_dump() for row in staged]
-    store.finish(run, result, failure, today())
+    stats = store.finish(run, result, failure, today())
+    if not failure:
+        recovered(log, "source_fetch_failed", source=run.source.id)
+    event(
+        log,
+        "collection_batch_finished",
+        source=run.source.id,
+        run=run.id,
+        fetched=len(result.items) if result else 0,
+        outcome="retry_or_failed" if failure else "processed",
+        elapsed_ms=round((time.monotonic() - start) * 1000),
+        **(stats or {}),
+    )
     store.publish()
     return True
 

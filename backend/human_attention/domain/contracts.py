@@ -157,3 +157,25 @@ class CollectionSettings(BaseModel):
     weights: dict[str, Annotated[int, Field(ge=1, le=1000)]] = Field(
         default_factory=dict
     )
+
+
+class FeedFilter(BaseModel):
+    sources: list[SourceKind] = Field(default_factory=list)
+    minimum: int = Field(default=0, ge=0, le=100)
+    unscored: bool = True
+    rating: int = Field(default=0, ge=0, le=5)
+
+    def matches(self, row):
+        quality = (row.get("evaluation") or {}).get("quality")
+        return (
+            (not self.sources or row.get("source_kind") in self.sources)
+            and (self.unscored if quality is None else quality >= self.minimum)
+            and (row.get("rating") is None or row["rating"] >= self.rating)
+        )
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(default="", max_length=200)
+    filters: FeedFilter = Field(default_factory=FeedFilter)
+    saved: bool = False
+    cursor: str | None = None

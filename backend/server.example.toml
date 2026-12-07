@@ -46,6 +46,11 @@ TAVILY_API_KEY = ""
 # Independent of LLM_API_KEY; no DeepSeek chat model is required.
 DEEPSEEK_API_KEY = ""
 
+# Local search service; Compose overrides the address and key.
+MEILISEARCH_URL = "http://127.0.0.1:7700"
+MEILISEARCH_KEY = ""
+LOG_LEVEL = "INFO"
+
 # Override instructions by responsibility; omitted prompts use built-in defaults.
 [AI_TASKS.quality]
 # Optional prompt override; otherwise use the built-in scoring rubric.

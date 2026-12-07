@@ -1,3 +1,7 @@
+import logging
+import time
+from ..observability import event, failure, recovered
+
 import hashlib
 import json
 from datetime import datetime
@@ -11,13 +15,18 @@ from ..domain.pipeline import fresh, quality_score
 from ..persistence import discovery
 
 
+log = logging.getLogger(__name__)
+
+
 def discover_once(h):
     row = discovery.claim()
     if row is None:
         return False
+    start = time.monotonic()
     context = row["context"]
     task = context["tasks"]["discovery"]
     messages, evidence = row["transcript"], row["evidence"]
+    outcome, admitted = "continued", 0
     try:
         if not messages:
             seeds = [
@@ -52,6 +61,15 @@ def discover_once(h):
         )
         if not definitions and not evidence:
             discovery.finish(row, messages, evidence, items=[])
+            event(
+                log,
+                "discovery_step_finished",
+                request_id=row["request"],
+                outcome="no_tools",
+                admitted=0,
+                calls=row["calls"],
+                elapsed_ms=round((time.monotonic() - start) * 1000),
+            )
             return True
         if not definitions:
             messages.append(
@@ -140,8 +158,21 @@ def discover_once(h):
                 except (KeyError, ValueError, TypeError):
                     continue
             discovery.finish(row, messages, evidence, items=accepted)
+            outcome, admitted = "completed", len(accepted)
+        recovered(log, "discovery_failed")
     except Exception as exc:
+        outcome = "failed"
+        failure(log, "discovery_failed", exc, request_id=row["request"])
         discovery.finish(
             row, messages, evidence, error=type(exc).__name__ + "; discovery stopped"
         )
+    event(
+        log,
+        "discovery_step_finished",
+        request_id=row["request"],
+        calls=row["calls"],
+        outcome=outcome,
+        admitted=admitted,
+        elapsed_ms=round((time.monotonic() - start) * 1000),
+    )
     return True

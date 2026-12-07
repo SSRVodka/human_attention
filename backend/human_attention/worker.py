@@ -1,41 +1,85 @@
 from concurrent.futures import ThreadPoolExecutor
-import logging
-import time
 from datetime import datetime, timezone
+from threading import Event
+import argparse
+import logging
+import signal
+
 from .persistence import database
-from .application import evaluation
-from .adapters import sources
+from .application import evaluation, collection, search
+from .adapters import sources, search as engine
+from .observability import configure, event, failure, recovered
+
+log = logging.getLogger("human_attention.worker")
+stop = Event()
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    database.initialize()
-    import argparse
-    from .application import collection
-
+    configure()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--role", choices=["collection", "ai"], default="collection")
-    role = parser.parse_args().role
-    previous = datetime.now(timezone.utc)
-    if role == "ai":
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(ai_loop, ("quality", "summary")))
-        return
-    with sources.client() as h:
-        while True:
-            now = datetime.now(timezone.utc)
-            collection.schedule(previous, now)
-            previous = now
-            worked = collection.collect_once(h)
-            time.sleep(3 if worked else 5)
+    parser.add_argument(
+        "--role", choices=["collection", "ai", "search"], default="collection"
+    )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Rebuild the search index from stored items",
+    )
+    args = parser.parse_args()
+    if args.rebuild and args.role != "search":
+        parser.error("--rebuild requires --role search")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    database.initialize()
+    event(log, "worker_started", role=args.role)
+    try:
+        if args.role == "ai":
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(ai_loop, ("quality", "summary")))
+        elif args.role == "search":
+            with engine.client() as h:
+                rebuild = args.rebuild
+                while not stop.is_set():
+                    worked = False
+                    try:
+                        worked = search.sync_once(h, rebuild)
+                        if worked is not None:
+                            rebuild = False
+                        recovered(log, "indexing_failed")
+                        if args.rebuild and worked is False:
+                            event(log, "search_rebuild_completed")
+                            return
+                    except Exception as exc:
+                        failure(log, "indexing_failed", exc, retry_seconds=5)
+                    stop.wait(1 if worked else 5)
+        else:
+            previous = datetime.now(timezone.utc)
+            with sources.client() as h:
+                while not stop.is_set():
+                    try:
+                        now = datetime.now(timezone.utc)
+                        collection.schedule(previous, now)
+                        previous = now
+                        worked = collection.collect_once(h)
+                        recovered(log, "collection_worker_failed")
+                    except Exception as exc:
+                        failure(log, "collection_worker_failed", exc, retry_seconds=5)
+                        worked = False
+                    stop.wait(3 if worked else 5)
+    finally:
+        event(log, "worker_stopped", role=args.role)
 
 
 def ai_loop(task):
     with sources.client() as h:
-        while True:
-            worked = evaluation.evaluate_once(h, task)
-            time.sleep(3 if worked else 5)
+        while not stop.is_set():
+            try:
+                worked = evaluation.evaluate_once(h, task)
+                recovered(log, "ai_worker_failed", task=task)
+            except Exception as exc:
+                failure(log, "ai_worker_failed", exc, task=task, retry_seconds=5)
+                worked = False
+            stop.wait(3 if worked else 5)
 
 
 if __name__ == "__main__":

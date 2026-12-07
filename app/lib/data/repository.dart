@@ -1,4 +1,5 @@
 import 'api.dart';
+import 'feed_filters.dart';
 import 'models.dart';
 
 class Repository {
@@ -33,6 +34,32 @@ class Repository {
 
   Future<List<FeedItem>> saved() async =>
       FeedPage.fromJson(await api.request('/saved')).items;
+  Future<FeedPage> filteredPage(String? cursor, FeedFilters filters) async {
+    if (cursor != null || !filters.active) return page(cursor);
+    return FeedPage.fromJson(await api.request('/feed?${filters.query}'));
+  }
+
+  Future<List<String>> filteredTimeline(FeedFilters filters) async {
+    if (!filters.active) return timeline(0, true);
+    final data = await api.request('/timeline?${filters.query}');
+    return (data['days'] as List).cast<String>();
+  }
+
+  Future<Map<String, dynamic>> search(
+    String query,
+    FeedFilters filters,
+    bool saved, {
+    String? cursor,
+  }) => api.request(
+    '/search',
+    method: 'POST',
+    body: {
+      'query': query,
+      'filters': filters.json,
+      'saved': saved,
+      'cursor': cursor,
+    },
+  );
   Future<ServerStatus> status() async =>
       ServerStatus.fromJson(await api.request('/status'));
   Future<void> feedback(String id, String field, bool value) async {
