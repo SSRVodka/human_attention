@@ -1,3 +1,5 @@
+const defaultSearchDebounce = Duration(milliseconds: 300);
+
 String aiDescription(String? identity) {
   if (identity == null) return 'Connecting';
   final modules = {
@@ -143,12 +145,18 @@ class ServerStatus {
       ),
       ai = json['ai'] ?? 'off',
       pending = json['pending_evaluations'] ?? 0,
+      searchDebounce = Duration(
+        milliseconds:
+            json['search']?['debounce_ms'] as int? ??
+            defaultSearchDebounce.inMilliseconds,
+      ),
       timezone = json['collection']?['timezone'] ?? '—',
       times = (json['collection']?['times'] as List? ?? []).cast<String>();
   final List<SourceEntry> sources;
   final List<ProviderEntry> providers;
   final List<CollectionBudget> budgets;
   final Map<String, dynamic> subscriptionOptions;
+  final Duration searchDebounce;
   final String ai, timezone;
   final int pending;
   final List<String> times;

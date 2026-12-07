@@ -332,6 +332,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               controller.filters,
                               tab == 1,
                               open,
+                              debounce:
+                                  status?.searchDebounce ??
+                                  defaultSearchDebounce,
                             ),
                           ),
                           IconButton(

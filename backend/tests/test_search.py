@@ -304,3 +304,11 @@ def test_analysis_publication_and_source_removal_notifications(indexed):
         )["items"]
         == []
     )
+
+
+@pytest.mark.parametrize(
+    "configured,expected", [("600", 600), ("0", 0), ("3000", 2000)]
+)
+def test_server_search_debounce(monkeypatch, configured, expected):
+    monkeypatch.setenv("SEARCH_DEBOUNCE_MS", configured)
+    assert TestClient(app).get("/status").json()["search"]["debounce_ms"] == expected

@@ -15,14 +15,16 @@ Future<void> showSearchPanel(
   Repository repository,
   FeedFilters filters,
   bool saved,
-  ValueChanged<String> onOpen,
-) => showDialog<void>(
+  ValueChanged<String> onOpen, {
+  Duration debounce = defaultSearchDebounce,
+}) => showDialog<void>(
   context: context,
   builder: (_) => SearchPanel(
     repository: repository,
     initial: filters,
     saved: saved,
     onOpen: onOpen,
+    debounce: debounce,
   ),
 );
 
@@ -33,7 +35,9 @@ class SearchPanel extends StatefulWidget {
     required this.initial,
     required this.saved,
     required this.onOpen,
+    this.debounce = defaultSearchDebounce,
   });
+  final Duration debounce;
   final Repository repository;
   final FeedFilters initial;
   final bool saved;
@@ -69,7 +73,7 @@ class _SearchPanelState extends State<SearchPanel> {
       loading = input.text.trim().isNotEmpty;
     });
     if (input.text.trim().isNotEmpty) {
-      debounce = Timer(const Duration(milliseconds: 300), () => search());
+      debounce = Timer(widget.debounce, () => search());
     }
   }
 

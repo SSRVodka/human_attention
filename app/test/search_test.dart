@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:human_attention/data/api.dart';
+import 'package:human_attention/data/models.dart';
 import 'package:human_attention/data/feed_filters.dart';
 import 'package:human_attention/data/repository.dart';
 import 'package:human_attention/features/feed/filter_panel.dart';
@@ -148,6 +149,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: SearchPanel(
+          debounce: ServerStatus.fromJson({
+            'search': {'debounce_ms': 600},
+          }).searchDebounce,
           repository: repo,
           initial: const FeedFilters(),
           saved: false,
@@ -156,12 +160,12 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), 'old');
-    await tester.pump(const Duration(milliseconds: 299));
+    await tester.pump(const Duration(milliseconds: 599));
     expect(repo.requests, isEmpty);
     await tester.pump(const Duration(milliseconds: 1));
     expect(repo.requests, ['old']);
     await tester.enterText(find.byType(TextField), 'new');
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 600));
     repo.responses.last.complete(result('Latest'));
     await tester.pump();
     repo.responses.first.complete(result('Obsolete'));
@@ -173,7 +177,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Latest'), findsNothing);
     await tester.enterText(find.byType(TextField), 'closing');
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpWidget(const SizedBox.shrink());
     repo.responses.last.complete(result('Closed'));
     await tester.pump();

@@ -50,6 +50,7 @@ DEEPSEEK_API_KEY = ""
 MEILISEARCH_URL = "http://127.0.0.1:7700"
 MEILISEARCH_KEY = ""
 LOG_LEVEL = "INFO"
+SEARCH_DEBOUNCE_MS = 300 # Client typing delay, 0–2000 ms; Enter searches immediately.
 
 # Override instructions by responsibility; omitted prompts use built-in defaults.
 [AI_TASKS.quality]

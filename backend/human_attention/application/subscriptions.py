@@ -11,6 +11,9 @@ from . import collection
 def status():
     result = store.status(ai.identity())
     result["collection"] = collection.config()
+    result["search"] = {
+        "debounce_ms": max(0, min(2000, int(runtime.get("SEARCH_DEBOUNCE_MS", "300"))))
+    }
     from ..persistence import budgets
 
     result["collection"]["providers"] = budgets.list_settings(collection.today())

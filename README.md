@@ -67,7 +67,9 @@ For an optional outbound proxy, set `HTTP_PROXY`, `HTTPS_PROXY`, and/or `ALL_PRO
 ## Search and backend logs
 
 Search covers stored titles, article text, and AI summaries, including items outside the
-loaded feed. Filters support source types, AI score, and user stars; unrated items remain
+loaded feed. `SEARCH_DEBOUNCE_MS = 300` in the server TOML sets the client typing delay
+(0–2000 ms); restart the API and reopen or refresh the client to load it. Enter searches
+immediately. Filters support source types, AI score, and user stars; unrated items remain
 included. Search uses all query terms, prefixes, and typo tolerance. Use up to 10 words
 or Chinese characters and 200 characters overall. Results show the newest publications
 first, in a fixed window of up to 1,000 matches; narrow the query to see a smaller set.
