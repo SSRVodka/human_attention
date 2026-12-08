@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
@@ -10,6 +9,9 @@ import '../../data/api.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../settings/appearance.dart';
+import '../settings/keyboard_shortcuts.dart';
+import '../chat/chat_controller.dart';
+import '../chat/chat_panel.dart';
 import '../settings/settings_controller.dart';
 import '../settings/settings_screen.dart';
 import '../media/media.dart';
@@ -32,6 +34,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   late final repository = Repository(widget.api ?? Api());
   late final controller = FeedController(repository);
   late final settings = SettingsController(repository);
+  late final chat = ChatController(repository.api);
+  final shortcuts = DesktopBindings();
   final scroll = ScrollController(), savedScroll = ScrollController();
   final downloads = <String, double?>{};
   final viewport = GlobalKey();
@@ -64,6 +68,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     super.initState();
     controller.addListener(changed);
     settings.addListener(changed);
+    shortcuts.addListener(changed);
+    shortcuts.restore();
     (String, double)? insertionAnchor;
     int beforeCount = 0;
     controller.beforePrepend = () {
@@ -112,6 +118,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     savedScroll.dispose();
     controller.dispose();
     settings.dispose();
+    chat.dispose();
+    shortcuts.dispose();
     repository.dispose();
     super.dispose();
   }
@@ -230,6 +238,26 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     );
   }
 
+  bool get generalEnabled =>
+      status?.ai.split(',').any((mode) => mode.trim().startsWith('general:')) ??
+      false;
+
+  Future<void> openChat() async {
+    if (!generalEnabled || ModalRoute.of(context)?.isCurrent != true) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ChatPanel(
+        controller: chat,
+        repository: repository,
+        initialFilters: controller.filters,
+        debounce: status?.searchDebounce ?? defaultSearchDebounce,
+        shortcuts: shortcuts,
+        onOpen: open,
+      ),
+    );
+    await chat.close();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -240,6 +268,18 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       TargetPlatform.macOS,
     }.contains(Theme.of(context).platform);
     final scaffold = Scaffold(
+      floatingActionButton: generalEnabled
+          ? GestureDetector(
+              onVerticalDragEnd: (details) {
+                if ((details.primaryVelocity ?? 0) < -100) openChat();
+              },
+              child: FloatingActionButton.small(
+                tooltip: 'AI conversation',
+                onPressed: openChat,
+                child: const Icon(Icons.chat_bubble_outline),
+              ),
+            )
+          : null,
       body: SafeArea(
         child: Row(
           children: [
@@ -426,6 +466,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   Expanded(
                     child: tab == 2
                         ? SettingsScreen(
+                            shortcuts: shortcuts,
                             controller: settings,
                             onRefresh: (source) async {
                               final result = await controller.refresh(
@@ -528,9 +569,10 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     );
     return CallbackShortcuts(
       bindings: {
-        if (desktop && tab != 2)
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-              openSearch,
+        if (desktop && tab != 2 && shortcuts.values['search'] != null)
+          shortcuts.values['search']!.activator: openSearch,
+        if (desktop && generalEnabled && shortcuts.values['chat'] != null)
+          shortcuts.values['chat']!.activator: openChat,
       },
       child: Focus(autofocus: desktop, child: scaffold),
     );

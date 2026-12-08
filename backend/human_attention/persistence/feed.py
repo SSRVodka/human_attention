@@ -283,3 +283,16 @@ def feedback(item, saved, disliked, viewed):
 def saved(filters=None):
     with db.connect() as c:
         return {"items": annotations(c, saved=True, filters=filters)}
+
+
+def single(id):
+    with db.connect() as c:
+        row = c.execute(
+            """SELECT i.*,s.kind source_kind,a.result,a.state analysis_state,rt.score rating
+            FROM items i JOIN sources s ON s.id=i.source LEFT JOIN item_analysis a ON a.item=i.id
+            LEFT JOIN ratings rt ON rt.item=i.id WHERE i.id=%s""",
+            (id,),
+        ).fetchone()
+    if row is None:
+        raise ApplicationError(404, "Card is no longer available")
+    return card(row)

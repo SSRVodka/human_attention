@@ -120,3 +120,25 @@ OpenAPI also lists settings, subscriptions, refresh, feedback, analysis, ratings
 Manual refresh uses a client-generated UUID `request_id`; reuse it when retrying `POST /refresh` after a network failure and inspect `GET /refresh/{request_id}` for progress. It consumes the separate manual allowance. `PUT /collection-settings/{kind}` requires the current revision and returns 409 for a stale edit. `POST /items/{id}/analysis` requests AI work; thumbnail and original routes may fetch upstream bytes.
 
 These operations should be called deliberately, not as part of read polling.
+
+## Conversations
+
+Chat shares the configured backend and retained sessions across clients. One session permits one active activation; different sessions run independently within CHAT_WORKERS capacity. These endpoints use the same deployment access controls as the rest of the API.
+
+| Method and path | Contract |
+| --- | --- |
+| GET /chat/status | enabled plus a configuration detail when unavailable |
+| GET /chat/sessions | 50 sessions, newest first; pass opaque cursor as before |
+| POST /chat/sessions | Create a retained conversation; returns id and title |
+| GET /chat/sessions/{id} | Activation ID, status, partial progress, final reply, counters, and changed timestamp |
+| PATCH /chat/sessions/{id} | Rename with title (1–120 characters) |
+| DELETE /chat/sessions/{id} | Remove history and revoke worker ownership |
+| GET /chat/sessions/{id}/messages | Up to 40 user/final-assistant messages in chronological order; before uses the returned position cursor |
+| POST /chat/sessions/{id}/messages | request_id (UUID), text, and references (card IDs); retries reuse the UUID; competing requests return 409 |
+| POST /chat/sessions/{id}/stop | Stop the current activation and revoke its ownership |
+| GET /chat/sessions/{id}/events | SSE snapshots of persisted state; replace by activation/status rather than appending text; deleted event ends a removed session |
+| GET /items/{id}/card | Read one stored card, including cards outside the loaded feed |
+
+States are pending, running, complete, stopped, and failed. A stream begins with the latest snapshot, then emits changes and heartbeats. Disconnecting leaves backend execution active; reconnecting reads current state. Partial text remains labeled after failure or Stop and is never published as a final reply. Completed turns and tool results remain in the session transcript; session deletion removes them together.
+
+The server resolves reference labels and rejects missing cards. Tools retrieve stored text only when needed. Request IDs prevent duplicate user turns even after their reply completes. Clients keep drafts until send acknowledgement and restore their own selected conversation locally.

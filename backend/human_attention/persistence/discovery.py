@@ -9,7 +9,7 @@ def claim():
         row = c.execute("""SELECT d.*,p.context,p.deadline,q.day FROM discovery_jobs d
           JOIN pipeline_runs p ON p.request=d.request JOIN collection_requests q ON q.request=d.request
           LEFT JOIN agent_sessions s ON s.id=d.agent_session
-          WHERE d.state='pending' AND (d.agent_session IS NULL OR (s.delivered IS NULL AND s.deadline>now() AND (s.lease IS NULL OR s.lease_until<=now())))
+          WHERE d.state='pending' AND (d.agent_session IS NULL OR (s.delivered IS NULL AND (s.deadline IS NULL OR s.deadline>now()) AND (s.lease IS NULL OR s.lease_until<=now())))
           ORDER BY q.day,d.request LIMIT 1 FOR UPDATE OF d""").fetchone()
         if not row:
             return None

@@ -8,7 +8,7 @@ import signal
 from .persistence import database, agent_sessions
 from . import config
 from time import monotonic
-from .application import evaluation, collection, search
+from .application import evaluation, collection, search, chat
 from .adapters import sources, search as engine
 from .observability import configure, event, failure, recovered
 
@@ -36,8 +36,11 @@ def main():
     event(log, "worker_started", role=args.role)
     try:
         if args.role == "ai":
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(ai_loop, ("quality", "summary")))
+            lanes = ["quality", "summary"] + ["chat"] * max(
+                1, int(config.get("CHAT_WORKERS", "2"))
+            )
+            with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+                list(pool.map(ai_loop, lanes))
         elif args.role == "search":
             with engine.client() as h:
                 rebuild = args.rebuild
@@ -82,12 +85,18 @@ def ai_loop(task):
                     next_cleanup = monotonic() + max(
                         1, int(config.get("AGENT_CLEANUP_SECONDS", "600"))
                     )
-                worked = evaluation.evaluate_once(h, task)
+                worked = (
+                    chat.run_once(h, stop)
+                    if task == "chat"
+                    else evaluation.evaluate_once(h, task)
+                )
                 recovered(log, "ai_worker_failed", task=task)
             except Exception as exc:
                 failure(log, "ai_worker_failed", exc, task=task, retry_seconds=5)
                 worked = False
-            stop.wait(3 if worked else 5)
+            stop.wait(
+                (0.2 if worked else 0.5) if task == "chat" else (3 if worked else 5)
+            )
 
 
 if __name__ == "__main__":

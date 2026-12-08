@@ -22,16 +22,17 @@ For setup and proxy configuration, use the [backend instructions](../../README.m
 | APIFY_TOKEN | Required for X; missing/empty disables the integration. |
 | APIFY_ACTOR_ID / APIFY_MAX_ITEMS | Default altimis~scweet and 100; compatible actor response format required. Fetch size is bounded to 1–100; admission still uses each subscription's budget. |
 | SYSTEM1_ENABLED / SYSTEM1_BASE_URL / SYSTEM1_MODEL / SYSTEM1_API_KEY | Independent Jev/Laya news scoring; disabled by default; endpoint includes /v1. |
-| LLM_ENABLED / LLM_BASE_URL / LLM_MODEL / LLM_API_KEY | Independent summaries and scheduled discovery; disabled by default; endpoint includes /v1. |
-| SYSTEM1_INPUT_CHARS / LLM_INPUT_CHARS / AI_OUTPUT_TOKENS | Independent scoring and summary input bounds; each falls back to legacy AI_INPUT_CHARS (6000). Example configuration uses 1800/4000 characters. Output defaults to 3000 tokens. |
+| LLM_ENABLED / LLM_BASE_URL / LLM_MODEL / LLM_API_KEY | Independent summaries, scheduled discovery, and conversations; disabled by default; endpoint includes /v1. |
+| SYSTEM1_INPUT_CHARS / LLM_INPUT_CHARS / AI_OUTPUT_TOKENS | Optional scoring/summary excerpt bounds (fall back to AI_INPUT_CHARS) and general-model output allowance. Omitted values impose no application cap. |
 | NEWS_MAX_AGE_DAYS / NEWS_ALLOW_UNDATED | Seven-day news freshness; undated items allowed by default. Applied to staged content and discovery too. |
 | AI_MAX_ATTEMPTS / AI_BATCH_SIZE | Defaults three attempts and five general-model items per batch. |
-| PIPELINE_TIMEOUT_SECONDS | Default 1800; expiry releases pending work and the busy gate. On-demand card analysis has a 15-minute deadline. |
-| AI_SEARCH_CALLS / AI_SEARCH_ITEMS / AI_SEARCH_THRESHOLD | Defaults three calls, ten additional unique items, and minimum quality 70 per scheduled general run. |
+| PIPELINE_TIMEOUT_SECONDS | Optional scheduled/on-demand processing deadline; expiry releases pending work and the busy gate. |
+| AI_SEARCH_CALLS / AI_SEARCH_ITEMS / AI_SEARCH_THRESHOLD | Optional call and admission budgets; minimum quality defaults to 70. |
 | DEEPSEEK_API_KEY | Optional standalone web search credential. The deepseek_search discovery tool is available only when allowed and this key is nonempty; independent of the LLM provider and LLM_API_KEY. |
-| AGENT_MAX_REQUESTS / AGENT_HISTORY_CHARS / AGENT_TOOL_RESULT_CHARS / AGENT_TIMEOUT_SECONDS | Activation limits; see [AI processing](ai.md#limits). |
+| AGENT_MAX_TOOL_CALLS / AGENT_MAX_REQUESTS / AGENT_HISTORY_CHARS / AGENT_TOOL_RESULT_CHARS / AGENT_TIMEOUT_SECONDS | Optional activation budgets; see [AI processing](ai.md#budgets-and-context). |
 | AGENT_CLEANUP_SECONDS / AGENT_FAILED_RETENTION_SECONDS | Temporary-session cleanup interval (600 seconds) and failure retention (86400 seconds). |
-| AI_TASKS | Task-specific prompt, skill text, allow_tools, max_tool_calls, and request_options; see [AI configuration](ai.md). |
+| AI_TASKS | Task prompts, skills, tool allowlists, optional budgets, and provider options; chat also requires context capacity and tokenizer configuration. See [AI configuration](ai.md). |
+| CHAT_WORKERS | Concurrent conversation lanes; default 2. Each session has one active activation. |
 | MCP_SERVERS | Named TOML server tables: enabled, transport (http or sse), url, token_env, tools. Missing required credentials disables that server. |
 
 ## Running the backend without containers

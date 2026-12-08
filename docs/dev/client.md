@@ -7,6 +7,7 @@
 | `features/feed/feed_controller.dart` | Loaded items, pagination, refresh identity, watermarks, incoming mixing, and feedback. Testable without mounting widgets. |
 | `features/feed/feed_screen.dart` | Navigation, viewport/layout, focus, reading timers, and anchor restoration. |
 | `features/feed/content_card.dart`, `timeline_rail.dart` | Card and date-rail presentation, with callbacks for actions. |
+| `features/chat/` | Conversation state, streamed snapshots, local drafts, reference picker, and responsive panel. |
 | `features/settings/` | Settings controller, source/subscription forms, connection settings and appearance preferences. |
 | `features/media/` | Viewport-gated previews and native original-download interaction. |
 
@@ -71,9 +72,23 @@ The list uses lazy SliverList rows grouped newest-first by collection month, wit
 
 Feed and Saved share rating controls and annotation updates, including active rating filters. UI copy uses short labels and ordinary punctuation; source text remains unchanged. Budget labels are Daily limit, Per manual refresh, and Subscription weights; manual batches are extra and weights describe proportional shares.
 
-## Search shortcut
+## Conversations and shortcuts
 
-On desktop, Ctrl+F opens the search dialog from Discover or Saved with the current filters and scope. The query field receives focus. Repeated shortcuts keep one dialog open; Settings and other dialogs retain their own keyboard handling. Closing search preserves the feed position.
+| Interaction | Behavior |
+| --- | --- |
+| AI button / upward swipe beginning on it | Open a conversation panel when general AI is enabled; ordinary feed gestures stay unchanged |
+| Wide window | Right-edge panel with a fixed header and bottom composer |
+| Narrow window | Bottom panel above the keyboard; drag its handle to resize |
+| Session control beside composer | Create, switch, rename, or confirm deletion; show other sessions' execution state |
+| Leading # | Search stored cards using current filters and the server typing delay; select by touch or arrow keys and Enter |
+| Reference chip | Open stored card text; remove a draft reference with its close button |
+| Desktop Enter / Shift+Enter | Send / newline |
+| Composer | Starts at two lines and grows to six; desktop Enter sends, Shift+Enter inserts a newline |
+| Stop | Cancel backend execution; closing the panel keeps execution active |
+
+Conversation drafts and selected references are stored locally per backend and session. Stream snapshots replace partial output; paginated messages reconcile by position. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.
+
+Desktop Settings records, disables, or resets Open search (Ctrl+F) and Toggle AI conversation (Ctrl+J). Duplicate bindings, bare typing keys, and standard copy/paste editing combinations are rejected. Bindings are device-local and apply immediately; other dialogs retain focus. Search inherits Discover/Saved filters and scope; closing either panel preserves feed position.
 
 ## Header and appearance
 

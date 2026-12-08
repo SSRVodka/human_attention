@@ -21,6 +21,8 @@ from .domain.contracts import (
     Subscription,
     ProviderSettings,
     CollectionSettings,
+    ChatTitle,
+    ChatMessage,
 )
 from .responses import FeedPage, Updates, Timeline, SavedItems, SearchPage, Error
 from .persistence import database
@@ -260,3 +262,108 @@ def export_ratings():
 @app.put("/collection-settings/{kind}")
 def collection_settings(kind: str, body: CollectionSettings):
     return subscriptions.collection_settings(kind, body)
+
+
+@app.get("/chat/status", tags=["Conversations"])
+def chat_status():
+    from .application import chat
+
+    return chat.status()
+
+
+@app.get("/chat/sessions", tags=["Conversations"])
+def chat_sessions(before: str | None = None):
+    from .persistence import chat
+
+    return chat.listing(before)
+
+
+@app.post("/chat/sessions", tags=["Conversations"])
+def create_chat():
+    from .application import chat
+
+    return chat.create()
+
+
+@app.patch("/chat/sessions/{session_id}", tags=["Conversations"])
+def rename_chat(session_id: UUID, body: ChatTitle):
+    from .persistence import chat
+
+    return chat.rename(session_id, body.title.strip())
+
+
+@app.delete("/chat/sessions/{session_id}", tags=["Conversations"])
+def delete_chat(session_id: UUID):
+    from .persistence import chat
+
+    return chat.delete(session_id)
+
+
+@app.get("/chat/sessions/{session_id}", tags=["Conversations"])
+def chat_state(session_id: UUID):
+    from .persistence import chat
+
+    return chat.state(session_id)
+
+
+@app.get("/chat/sessions/{session_id}/messages", tags=["Conversations"])
+def chat_messages(session_id: UUID, before: int | None = Query(None, ge=1)):
+    from .persistence import chat
+
+    return chat.messages(session_id, before)
+
+
+@app.post("/chat/sessions/{session_id}/messages", tags=["Conversations"])
+def send_chat(session_id: UUID, body: ChatMessage):
+    from .application import chat
+
+    return chat.submit(session_id, body.request_id, body.text, body.references)
+
+
+@app.post("/chat/sessions/{session_id}/stop", tags=["Conversations"])
+def stop_chat(session_id: UUID):
+    from .persistence import chat
+
+    return chat.stop(session_id)
+
+
+@app.get("/chat/sessions/{session_id}/events", tags=["Conversations"])
+async def chat_events(session_id: UUID, request: Request):
+    import asyncio
+    import json
+    from .persistence import chat
+    from fastapi.encoders import jsonable_encoder
+
+    await asyncio.to_thread(chat.state, session_id)
+
+    async def events():
+        changed = None
+        while not await request.is_disconnected():
+            try:
+                state = await asyncio.to_thread(chat.state, session_id)
+            except ApplicationError:
+                yield "event: deleted\ndata: {}\n\n"
+                return
+            if str(state["changed"]) != changed:
+                changed = str(state["changed"])
+                yield (
+                    "data: "
+                    + json.dumps(jsonable_encoder(state), ensure_ascii=False)
+                    + "\n\n"
+                )
+            else:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/items/{item_id:path}/card", tags=["Content"])
+def single_card(item_id: str):
+    from .persistence import feed
+
+    return feed.single(item_id)

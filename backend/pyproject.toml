@@ -12,6 +12,8 @@ dependencies = [
     "feedparser>=6.0.12",
     "beautifulsoup4>=4.13",
     "mcp>=1.26,<2",
+    "tiktoken>=0.14.0",
+    "tokenizers>=0.23.3",
 ]
 
 [dependency-groups]

@@ -34,7 +34,7 @@ def authorize(request, kind, day, fraction, context, source=None):
             (
                 request,
                 Jsonb(context),
-                max(60, int(runtime.get("PIPELINE_TIMEOUT_SECONDS", "1800"))),
+                runtime.budget(runtime.get("PIPELINE_TIMEOUT_SECONDS")),
             ),
         )
         allocations = budgets.allocate(c, request, kind, day, fraction, source)

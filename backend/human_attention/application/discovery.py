@@ -52,7 +52,7 @@ def discover_once(h):
                 "role": "system",
                 "content": task["prompt"] + "\n" + task.get("skill", ""),
             },
-            {"role": "user", "content": json.dumps(seeds, ensure_ascii=False)[:20000]},
+            {"role": "user", "content": json.dumps(seeds, ensure_ascii=False)},
         ]
 
         def collect_evidence(name, result):
@@ -71,7 +71,7 @@ def discover_once(h):
             task="discovery",
             kinds=row["kinds"],
             history=history,
-            deadline=row["deadline"].timestamp(),
+            deadline=row["deadline"].timestamp() if row["deadline"] else None,
             transform=collect_evidence,
             activation_id=str(session["activation"]),
             session_id=session["id"],

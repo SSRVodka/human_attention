@@ -179,3 +179,17 @@ class SearchRequest(BaseModel):
     filters: FeedFilter = Field(default_factory=FeedFilter)
     saved: bool = False
     cursor: str | None = None
+
+
+class ChatTitle(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    title: str = Field(min_length=1, max_length=120)
+
+
+class ChatMessage(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
+    request_id: UUID
+    text: str = Field(min_length=1)
+    references: list[str] = Field(default_factory=list)

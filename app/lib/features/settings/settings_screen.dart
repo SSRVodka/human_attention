@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
 import 'appearance.dart';
+import 'keyboard_shortcuts.dart';
 import 'collection_preferences.dart';
 import 'source_preferences.dart';
 import 'subscription_preferences.dart';
@@ -13,8 +14,10 @@ class SettingsScreen extends StatefulWidget {
     required this.controller,
     required this.onConnectionChanged,
     this.onRefresh,
+    this.shortcuts,
   });
   final SettingsController controller;
+  final DesktopBindings? shortcuts;
   final Future<void> Function() onConnectionChanged;
   final Future<void> Function(String)? onRefresh;
   @override
@@ -58,6 +61,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const Text('Changes to sources apply to the next refresh.'),
               const SizedBox(height: 24),
               const AppearanceSettings(),
+              if (widget.shortcuts != null &&
+                  {
+                    TargetPlatform.linux,
+                    TargetPlatform.windows,
+                    TargetPlatform.macOS,
+                  }.contains(Theme.of(context).platform))
+                KeyboardShortcutSettings(bindings: widget.shortcuts!),
               Text(
                 "Schedule: ${(status?.times ?? []).join(', ')} (${status?.timezone ?? '—'})",
               ),

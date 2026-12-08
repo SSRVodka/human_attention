@@ -35,8 +35,8 @@ def advance(c):
       AND NOT EXISTS(SELECT 1 FROM analysis_jobs a WHERE a.request=q.request AND a.state='pending')""")
     c.execute("""INSERT INTO discovery_jobs(request)
       SELECT p.request FROM pipeline_runs p JOIN collection_requests q ON q.request=p.request
-      WHERE NOT p.done AND q.kind='scheduled' AND q.released IS NOT NULL AND p.deadline>now()
-      AND p.context->'modules'->'summary'->>'mode'='general' AND (p.context->>'search_calls')::int>0
+      WHERE NOT p.done AND q.kind='scheduled' AND q.released IS NOT NULL AND (p.deadline IS NULL OR p.deadline>now())
+      AND p.context->'modules'->'summary'->>'mode'='general' AND (p.context->>'search_calls' IS NULL OR (p.context->>'search_calls')::int>0)
       AND EXISTS(SELECT 1 FROM collection_runs r WHERE r.request=p.request AND r.collected>0)
       ON CONFLICT DO NOTHING""")
     c.execute("""UPDATE pipeline_runs p SET done=true FROM collection_requests q
@@ -136,7 +136,12 @@ def request_analysis(item, context):
         ).fetchone()
         if existing and existing["state"] == "pending":
             return {"state": "pending"}
-        deadline = c.execute("SELECT now()+interval '15 minutes' t").fetchone()["t"]
+        from .. import config
+
+        deadline = c.execute(
+            "SELECT now()+%s*interval '1 second' t",
+            (config.budget(config.get("PIPELINE_TIMEOUT_SECONDS")),),
+        ).fetchone()["t"]
         enqueue(c, row, task, None, deadline)
         return {"state": "pending"}
 
@@ -149,7 +154,7 @@ def claim_analysis(task=None):
             """SELECT a.* FROM analysis_jobs a LEFT JOIN agent_sessions s ON s.id=a.agent_session
             WHERE a.state='pending' AND a.due<=now() AND (%s::text IS NULL OR a.task=%s)
               AND ((a.agent_session IS NULL AND (a.lease IS NULL OR a.lease_until<=now()))
-                OR (s.delivered IS NULL AND s.deadline>now() AND (s.lease IS NULL OR s.lease_until<=now())))
+                OR (s.delivered IS NULL AND (s.deadline IS NULL OR s.deadline>now()) AND (s.lease IS NULL OR s.lease_until<=now())))
             ORDER BY a.due,a.item LIMIT 1 FOR UPDATE OF a""",
             (task, task),
         ).fetchone()
@@ -181,7 +186,9 @@ def claim_analysis(task=None):
             session_id = (
                 first["agent_session"]
                 if resuming
-                else agent_sessions.create(c, min(r["deadline"] for r in rows))["id"]
+                else agent_sessions.create(
+                    c, min((r["deadline"] for r in rows if r["deadline"]), default=None)
+                )["id"]
             )
             session = agent_sessions.claim(c, session_id)
             token = session["lease"]

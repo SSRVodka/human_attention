@@ -20,7 +20,7 @@ def create(c, deadline, *, retained=False):
 def claim(c, session_id):
     row = c.execute(
         """UPDATE agent_sessions SET lease=%s,lease_until=LEAST(deadline,now()+interval '300 seconds')
-        WHERE id=%s AND delivered IS NULL AND deadline>now()
+        WHERE id=%s AND delivered IS NULL AND (deadline IS NULL OR deadline>now())
           AND (lease IS NULL OR lease_until<=now()) RETURNING *""",
         (str(uuid4()), session_id),
     ).fetchone()
@@ -31,8 +31,8 @@ def claim(c, session_id):
 
 def owned(c, session):
     row = c.execute(
-        """SELECT * FROM agent_sessions WHERE id=%s AND activation=%s AND lease=%s
-        AND lease_until>now() AND deadline>now() AND delivered IS NULL FOR UPDATE""",
+        """SELECT id FROM agent_sessions WHERE id=%s AND activation=%s AND lease=%s
+        AND lease_until>now() AND (deadline IS NULL OR deadline>now()) AND delivered IS NULL FOR UPDATE""",
         (session["id"], session["activation"], session["lease"]),
     ).fetchone()
     if row is None:
@@ -65,7 +65,7 @@ def next_activation(c, session_id, deadline):
     """Start another request only after the retained session's prior result was consumed."""
     row = c.execute(
         """UPDATE agent_sessions SET activation=gen_random_uuid(),deadline=%s,
-        history=jsonb_build_object('messages',COALESCE(history->'messages','[]'::jsonb)),
+        history=jsonb_build_object('messages',COALESCE(history->'messages','[]'::jsonb),'summary',COALESCE(history->>'summary',''),'covered',COALESCE((history->>'covered')::int,0)),
         delivered=NULL,lease=NULL,lease_until=NULL,changed=clock_timestamp()
         WHERE id=%s AND retained AND delivered IS NOT NULL RETURNING *""",
         (deadline, session_id),

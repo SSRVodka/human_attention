@@ -30,7 +30,11 @@ class Formatter(logging.Formatter):
             ]
         clean = {}
         for key, value in fields.items():
-            if any(
+            numeric_usage = (
+                key in {"input_tokens", "output_tokens", "estimated_tokens"}
+                and type(value) is int
+            )
+            if not numeric_usage and any(
                 s in key.lower()
                 for s in (
                     "secret",
