@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -52,36 +53,51 @@ class Api {
     return jsonDecode(text) as Map<String, dynamic>;
   }
 
-  Stream<Map<String, dynamic>> events(String path) async* {
+  Stream<Map<String, dynamic>> events(String path) {
     final streamClient = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await streamClient.getUrl(Uri.parse('$base$path'));
-      request.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
-      final response = await request.close().timeout(
-        const Duration(seconds: 30),
-      );
-      if (response.statusCode >= 400) {
-        throw HttpException(
-          'Conversation stream unavailable (${response.statusCode}).',
-        );
-      }
-      await for (final line
-          in response
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .timeout(const Duration(seconds: 30))) {
-        if (line == 'event: deleted') {
-          yield {'deleted': true};
-          return;
+    late final StreamController<Map<String, dynamic>> controller;
+    controller = StreamController<Map<String, dynamic>>(
+      // Closing the socket interrupts an idle read, even when the server only
+      // sends keepalives and no application events are being emitted.
+      onCancel: () => streamClient.close(force: true),
+      onListen: () async {
+        try {
+          final request = await streamClient.getUrl(Uri.parse('$base$path'));
+          request.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+          final response = await request.close().timeout(
+            const Duration(seconds: 30),
+          );
+          if (response.statusCode >= 400) {
+            throw HttpException(
+              'Conversation stream unavailable (${response.statusCode}).',
+            );
+          }
+          await for (final line
+              in response
+                  .transform(utf8.decoder)
+                  .transform(const LineSplitter())
+                  .timeout(const Duration(seconds: 30))) {
+            if (!controller.hasListener) break;
+            if (line == 'event: deleted') {
+              controller.add({'deleted': true});
+              break;
+            }
+            if (line.startsWith('data: ')) {
+              controller.add(
+                Map<String, dynamic>.from(jsonDecode(line.substring(6))),
+              );
+            }
+          }
+        } catch (error, stack) {
+          if (controller.hasListener) controller.addError(error, stack);
+        } finally {
+          streamClient.close(force: true);
+          unawaited(controller.close());
         }
-        if (line.startsWith('data: ')) {
-          yield Map<String, dynamic>.from(jsonDecode(line.substring(6)));
-        }
-      }
-    } finally {
-      streamClient.close(force: true);
-    }
+      },
+    );
+    return controller.stream;
   }
 }
 

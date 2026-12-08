@@ -88,7 +88,7 @@ Feed and Saved share rating controls and annotation updates, including active ra
 | Activity | Collapsed Thinking and tool rows above each answer; expand arguments, bounded results, and source links |
 | Stop | Cancel backend execution; closing the panel keeps execution active |
 
-Conversation drafts and selected references are stored locally per backend and session. Stream snapshots carry the current turn and replace its partial output and activity by stable position. History pages contain complete turns, keeping tool calls and reasoning attached to their answer. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.
+Conversation drafts and selected references are stored locally per backend and session. Stream snapshots carry the current turn and replace its partial output and activity by stable position. History pages contain complete turns, keeping tool calls and reasoning attached to their answer. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Closing the panel or switching sessions closes the event-stream socket immediately, including during idle reads. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.
 
 The Markdown renderer uses a small Material compatibility wrapper to inherit the app palette, text metrics, and selection toolbar. User messages remain plain text. Thinking sections appear only when returned by the provider.
 
