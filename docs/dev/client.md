@@ -83,7 +83,7 @@ Feed and Saved share rating controls and annotation updates, including active ra
 | Leading # | Search stored cards using current filters and the server typing delay; select by touch or arrow keys and Enter |
 | Reference chip | Open stored card text; remove a draft reference with its close button |
 | Desktop Enter / Shift+Enter | Send / newline |
-| Composer | Starts at two lines and grows to six; desktop Enter sends, Shift+Enter inserts a newline |
+| Composer | Starts at two lines and grows to six; desktop Enter sends, Shift+Enter inserts a newline. Send requires message text; attachments and active reference searches do not qualify |
 | Stop | Cancel backend execution; closing the panel keeps execution active |
 
 Conversation drafts and selected references are stored locally per backend and session. Stream snapshots replace partial output; paginated messages reconcile by position. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.

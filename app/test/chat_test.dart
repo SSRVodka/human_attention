@@ -255,15 +255,43 @@ void main() {
       await tester.pumpAndSettle();
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
+      IconButton sendButton() => tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, Icons.arrow_upward),
+      );
+      expect(sendButton().onPressed, isNull);
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(sendButton().onPressed, isNull);
+      final composerBottom = tester.getBottomLeft(find.byType(TextField)).dy;
+      await tester.enterText(find.byType(TextField), '#');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.byType(TextField)).dy,
+        closeTo(composerBottom, .01),
+      );
       await tester.enterText(find.byType(TextField), '#stored');
       await tester.pump(const Duration(milliseconds: 201));
       await tester.pumpAndSettle();
+      expect(sendButton().onPressed, isNull);
       expect(find.text('A stored card'), findsOneWidget);
+      await tester.ensureVisible(find.text('A stored card'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.byType(TextField)).dy,
+        closeTo(composerBottom, .01),
+      );
+      expect(
+        tester.getBottomLeft(find.text('A stored card')).dy,
+        lessThan(tester.getTopLeft(find.byType(TextField)).dy),
+      );
       await tester.tap(find.text('A stored card'));
       await tester.pumpAndSettle();
       expect(chat.draft.references.single['id'], 'card');
       expect(find.byType(InputChip), findsOneWidget);
+      expect(sendButton().onPressed, isNull);
       await tester.enterText(find.byType(TextField), 'Summarize it');
+      await tester.pump();
+      expect(sendButton().onPressed, isNotNull);
       await tester.tap(find.byTooltip('Send message'));
       await tester.pumpAndSettle();
       expect(api.sent.single['references'], ['card']);

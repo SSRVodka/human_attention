@@ -42,6 +42,12 @@ class _ChatPanelState extends State<ChatPanel> {
   int generation = 0, highlighted = 0;
   double fraction = .85;
   bool get picking => input.text.startsWith('#') && !pickerDismissed;
+  bool get canSend =>
+      chat.enabled &&
+      !chat.sending &&
+      !chat.busy &&
+      !picking &&
+      input.text.trim().isNotEmpty;
   @override
   void initState() {
     super.initState();
@@ -542,79 +548,76 @@ class _ChatPanelState extends State<ChatPanel> {
                       child: const Text('Retry'),
                     ),
                   if (picking)
-                    Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(child: Text('Reference a card')),
-                              IconButton(
-                                tooltip: 'Reference filters',
-                                onPressed: () async {
-                                  final next = await showFilters(
-                                    context,
-                                    filters,
-                                  );
-                                  if (next != null && mounted) {
-                                    filters = next;
-                                    search();
-                                  }
-                                },
-                                icon: Icon(
-                                  filters.active
-                                      ? Icons.filter_alt
-                                      : Icons.filter_alt_outlined,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Dismiss references',
-                                onPressed: () =>
-                                    setState(() => pickerDismissed = true),
-                                icon: const Icon(Icons.close),
-                              ),
-                            ],
-                          ),
-                          if (searching) const LinearProgressIndicator(),
-                          if (input.text.substring(1).trim().isEmpty)
-                            const Text(
-                              'Type a title, topic, or phrase after #.',
-                            ),
-                          if (searchError != null)
-                            TextButton(
-                              onPressed: () => search(),
-                              child: Text(searchError!),
-                            ),
-                          if (!searching &&
-                              searchError == null &&
-                              matches.isEmpty &&
-                              input.text.substring(1).trim().isNotEmpty)
-                            const Text('No matching cards.'),
-                          Flexible(
-                            child: ListView(
-                              shrinkWrap: true,
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            Row(
                               children: [
-                                for (var i = 0; i < matches.length; i++)
-                                  ListTile(
-                                    dense: true,
-                                    selected: i == highlighted,
-                                    title: Text(
-                                      matches[i].title,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    subtitle: Text(matches[i].sourceLabel),
-                                    onTap: () => attach(matches[i]),
+                                const Expanded(child: Text('Reference a card')),
+                                IconButton(
+                                  tooltip: 'Reference filters',
+                                  onPressed: () async {
+                                    final next = await showFilters(
+                                      context,
+                                      filters,
+                                    );
+                                    if (next != null && mounted) {
+                                      filters = next;
+                                      search();
+                                    }
+                                  },
+                                  icon: Icon(
+                                    filters.active
+                                        ? Icons.filter_alt
+                                        : Icons.filter_alt_outlined,
                                   ),
-                                if (cursor != null)
-                                  TextButton(
-                                    onPressed: () => search(more: true),
-                                    child: const Text('More results'),
-                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Dismiss references',
+                                  onPressed: () =>
+                                      setState(() => pickerDismissed = true),
+                                  icon: const Icon(Icons.close),
+                                ),
                               ],
                             ),
-                          ),
-                        ],
+                            if (searching) const LinearProgressIndicator(),
+                            if (input.text.substring(1).trim().isEmpty)
+                              const Text(
+                                'Type a title, topic, or phrase after #.',
+                              ),
+                            if (searchError != null)
+                              TextButton(
+                                onPressed: () => search(),
+                                child: Text(searchError!),
+                              ),
+                            if (!searching &&
+                                searchError == null &&
+                                matches.isEmpty &&
+                                input.text.substring(1).trim().isNotEmpty)
+                              const Text('No matching cards.'),
+
+                            for (var i = 0; i < matches.length; i++)
+                              ListTile(
+                                dense: true,
+                                selected: i == highlighted,
+                                title: Text(
+                                  matches[i].title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(matches[i].sourceLabel),
+                                onTap: () => attach(matches[i]),
+                              ),
+                            if (cursor != null)
+                              TextButton(
+                                onPressed: () => search(more: true),
+                                child: const Text('More results'),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   if (chat.draft.references.isNotEmpty)
@@ -701,7 +704,7 @@ class _ChatPanelState extends State<ChatPanel> {
                                 event.logicalKey == LogicalKeyboardKey.enter &&
                                 !HardwareKeyboard.instance.isShiftPressed &&
                                 !input.value.composing.isValid) {
-                              action(chat.send);
+                              if (canSend) action(chat.send);
                               return KeyEventResult.handled;
                             }
                             return KeyEventResult.ignored;
@@ -732,7 +735,7 @@ class _ChatPanelState extends State<ChatPanel> {
                         tooltip: chat.busy ? 'Stop reply' : 'Send message',
                         onPressed: chat.busy
                             ? () => action(chat.stop)
-                            : chat.enabled && !chat.sending
+                            : canSend
                             ? () => action(chat.send)
                             : null,
                         icon: Icon(
