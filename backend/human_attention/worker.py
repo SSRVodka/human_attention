@@ -5,7 +5,9 @@ import argparse
 import logging
 import signal
 
-from .persistence import database
+from .persistence import database, agent_sessions
+from . import config
+from time import monotonic
 from .application import evaluation, collection, search
 from .adapters import sources, search as engine
 from .observability import configure, event, failure, recovered
@@ -71,9 +73,15 @@ def main():
 
 
 def ai_loop(task):
+    next_cleanup = 0
     with sources.client() as h:
         while not stop.is_set():
             try:
+                if task == "summary" and monotonic() >= next_cleanup:
+                    agent_sessions.cleanup()
+                    next_cleanup = monotonic() + max(
+                        1, int(config.get("AGENT_CLEANUP_SECONDS", "600"))
+                    )
                 worked = evaluation.evaluate_once(h, task)
                 recovered(log, "ai_worker_failed", task=task)
             except Exception as exc:

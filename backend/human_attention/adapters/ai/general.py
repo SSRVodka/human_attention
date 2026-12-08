@@ -59,6 +59,7 @@ def activate(
     deadline=None,
     transform=None,
     activation_id=None,
+    session_id=None,
 ):
     settings = context["tasks"][task]
     max_calls = max(
@@ -78,11 +79,7 @@ def activate(
             history.expires = min(
                 time.time() + limits["timeout_seconds"], deadline or float("inf")
             )
-        if (
-            not history.messages
-            and not history.requests
-            and history.status == "running"
-        ):
+        if not history.requests and history.status == "running":
             for message in messages:
                 history.append(message, limits["history_chars"])
             if max_calls:
@@ -125,7 +122,8 @@ def activate(
             logging.getLogger(__name__),
             "activation_finished",
             task=task,
-            job=activation_id,
+            activation=str(activation_id) if activation_id else None,
+            session=str(session_id) if session_id else None,
             outcome=history.status,
             calls=history.calls,
             model_requests=history.requests,
@@ -169,7 +167,9 @@ def analyze(h, rows):
         deadline=min(
             (r["deadline"].timestamp() for r in rows if r.get("deadline")), default=None
         ),
-        activation_id=rows[0].get("lease"),
+        history=rows[0].get("history"),
+        session_id=rows[0].get("agent_session"),
+        activation_id=rows[0].get("activation", rows[0].get("lease")),
     )
     data = json.loads(response["content"])
     expected = {row["item"] for row in rows}

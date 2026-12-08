@@ -194,6 +194,13 @@ def test_partial_batch_retries_and_deadline_release(monkeypatch):
         with db.connect() as c:
             c.execute("UPDATE analysis_jobs SET due=now()")
     assert len(seen[0]) == 2 and len(seen[1]) == len(seen[2]) == 1
+    with db.connect() as c:
+        assert (
+            c.execute(
+                "SELECT count(DISTINCT activation) n FROM agent_sessions WHERE delivered IS NOT NULL"
+            ).fetchone()["n"]
+            == 3
+        )
     assert len(feed.page()["items"]) == 2
     assert sum(r["evaluation"] is None for r in feed.page()["items"]) == 1
     assert not pipeline.activity()["busy"]
@@ -211,7 +218,7 @@ def test_stale_analysis_lease_and_config_snapshot(monkeypatch):
     monkeypatch.setenv("SYSTEM1_ENABLED", "true")
     monkeypatch.setenv("LLM_ENABLED", "false")
     with db.connect() as c:
-        c.execute("UPDATE analysis_jobs SET lease_until=now()-interval '1 second'")
+        c.execute("UPDATE agent_sessions SET lease_until=now()-interval '1 second'")
     second = pipeline.claim_analysis()
     assert second[0]["context"]["mode"] == "general"
     pipeline.finish_analysis(first, {first[0]["item"]: {"quality": 99}}, None)
@@ -315,9 +322,12 @@ def test_discovery_tools_budget_evidence_and_no_recursion(monkeypatch):
     assert not pipeline.activity()["busy"]
     with db.connect() as c:
         job = c.execute(
-            "SELECT calls,transcript,evidence FROM discovery_jobs"
+            "SELECT s.history,d.evidence FROM discovery_jobs d JOIN agent_sessions s ON s.id=d.agent_session"
         ).fetchone()
-        assert job["calls"] == 1 and job["transcript"] == job["evidence"] == []
+        assert (
+            job["history"]["calls"] == 1
+            and job["history"]["messages"] == job["evidence"] == []
+        )
 
 
 def test_skills_scoped_and_partial_result_validation(monkeypatch):
@@ -671,7 +681,7 @@ def test_summary_uses_shared_activation_with_optional_tools(monkeypatch):
 
 
 def test_discovery_checkpoint_lease_recovery_and_expiry(monkeypatch):
-    from human_attention.persistence import discovery
+    from human_attention.persistence import discovery, agent_sessions
     from human_attention.adapters.ai.agent import History
 
     setup(monkeypatch, mode="general", count=1)
@@ -693,18 +703,22 @@ def test_discovery_checkpoint_lease_recovery_and_expiry(monkeypatch):
         calls=1,
         requests=1,
     )
-    history.checkpoint = lambda state: discovery.checkpoint(
-        first, state, [{"url": "https://example.org/evidence"}]
+    history.checkpoint = lambda state: agent_sessions.save(
+        first["session"],
+        state,
+        lambda c: discovery.save_evidence(
+            c, first, [{"url": "https://example.org/evidence"}]
+        ),
     )
     history.save()
     with db.connect() as c:
-        c.execute("UPDATE discovery_jobs SET lease_until=now()-interval '1 second'")
+        c.execute("UPDATE agent_sessions SET lease_until=now()-interval '1 second'")
     second = discovery.claim()
-    assert second["transcript"]["calls"] == 1
+    assert second["session"]["history"]["calls"] == 1
     assert second["evidence"][0]["url"].endswith("evidence")
-    with pytest.raises(ValueError, match="lease expired"):
+    with pytest.raises(ValueError, match="ownership expired"):
         history.save()
-    recovered = History.restore(second["transcript"])
+    recovered = History.restore(second["session"]["history"])
     recovered.recover(5000)
     assert recovered.messages[-1]["tool_call_id"] == "lost"
     discovery.finish(
@@ -719,4 +733,4 @@ def test_discovery_checkpoint_lease_recovery_and_expiry(monkeypatch):
     pipeline.activity()
     with db.connect() as c:
         job = c.execute("SELECT * FROM discovery_jobs").fetchone()
-        assert job["state"] == "failed" and job["transcript"] == job["evidence"] == []
+        assert job["state"] == "failed" and job["evidence"] == []

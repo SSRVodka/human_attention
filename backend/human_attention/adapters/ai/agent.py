@@ -23,6 +23,7 @@ class History:
     expires: float = 0
     status: str = "running"
     reply: dict | None = None
+    retained: bool = False
     checkpoint: Callable[[dict], None] | None = None
 
     def __post_init__(self):
@@ -52,7 +53,8 @@ class History:
 
     def finish(self, status, reply=None):
         self.status, self.reply = status, reply
-        self.messages.clear()
+        if not self.retained:
+            self.messages.clear()
         self.save()
 
     def recover(self, limit):
@@ -129,6 +131,8 @@ def run(
                 and isinstance(message.get("content"), str)
             ):
                 reply = {"role": "assistant", "content": message["content"]}
+                if history.retained:
+                    history.append(reply, history_chars)
                 history.finish("complete", reply)
                 return reply
             if reason != "tools" or not calls or not offered:

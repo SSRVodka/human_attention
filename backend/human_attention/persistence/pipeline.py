@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 from psycopg.types.json import Jsonb
-from . import database as db
+from . import database as db, agent_sessions
 from ..domain.pipeline import needs_analysis, analysis_contexts
 from ..domain.contracts import ApplicationError
 
@@ -19,9 +19,13 @@ def advance(c):
       WHERE r.request=p.request AND p.deadline<=now() AND r.state='pending'""")
     c.execute("""UPDATE analysis_jobs SET state='failed',error='Analysis deadline exceeded',lease=NULL,
       changed=clock_timestamp() WHERE state='pending' AND (deadline<=now() OR
-      (attempts>=(context->>'attempts')::int AND lease_until<=now()))""")
-    c.execute("""UPDATE discovery_jobs d SET state='failed',error='Discovery deadline exceeded',lease=NULL,transcript='[]',evidence='[]'
+      (agent_session IS NULL AND attempts>=(context->>'attempts')::int AND lease_until<=now()))""")
+    c.execute("""UPDATE discovery_jobs d SET state='failed',error='Discovery deadline exceeded',evidence='[]'
       FROM pipeline_runs p WHERE d.request=p.request AND p.deadline<=now() AND d.state='pending'""")
+    c.execute("""UPDATE analysis_jobs a SET agent_session=NULL,lease=NULL,lease_until=NULL,
+      state=CASE WHEN a.deadline<=now() OR a.attempts>=(a.context->>'attempts')::int THEN 'failed' ELSE 'pending' END,
+      due=now(),error='Session deadline exceeded',changed=clock_timestamp()
+      FROM agent_sessions s WHERE a.agent_session=s.id AND s.deadline<=now() AND a.state='pending'""")
     c.execute("""UPDATE publications p SET ready=true,changed=clock_timestamp() FROM items i
       WHERE p.item=i.id AND NOT p.ready AND NOT EXISTS(
         SELECT 1 FROM analysis_jobs a JOIN items other ON other.id=a.item
@@ -103,7 +107,7 @@ def enqueue(c, row, context, request, deadline):
       VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(item,task) DO UPDATE SET
         request=excluded.request,context=excluded.context,input=excluded.input,
         deadline=excluded.deadline,state='pending',error=NULL,attempts=0,due=now(),
-        lease=NULL,lease_until=NULL,changed=clock_timestamp()""",
+        lease=NULL,lease_until=NULL,agent_session=NULL,changed=clock_timestamp()""",
         (row["id"], context["task"], request, Jsonb(context), Jsonb(data), deadline),
     )
     c.execute(
@@ -142,59 +146,79 @@ def claim_analysis(task=None):
         c.execute("SELECT pg_advisory_xact_lock(730510)")
         advance(c)
         first = c.execute(
-            """SELECT * FROM analysis_jobs WHERE state='pending' AND due<=now()
-          AND (lease IS NULL OR lease_until<=now()) AND (%s::text IS NULL OR task=%s)
-          ORDER BY due,item LIMIT 1 FOR UPDATE""",
+            """SELECT a.* FROM analysis_jobs a LEFT JOIN agent_sessions s ON s.id=a.agent_session
+            WHERE a.state='pending' AND a.due<=now() AND (%s::text IS NULL OR a.task=%s)
+              AND ((a.agent_session IS NULL AND (a.lease IS NULL OR a.lease_until<=now()))
+                OR (s.delivered IS NULL AND s.deadline>now() AND (s.lease IS NULL OR s.lease_until<=now())))
+            ORDER BY a.due,a.item LIMIT 1 FOR UPDATE OF a""",
             (task, task),
         ).fetchone()
         if not first:
             return []
-        size = (
-            first["context"]["batch_size"]
-            if first["context"]["mode"] == "general"
-            else 1
-        )
-        rows = c.execute(
-            """SELECT * FROM analysis_jobs WHERE state='pending' AND due<=now()
-          AND (lease IS NULL OR lease_until<=now()) AND context=%s AND request IS NOT DISTINCT FROM %s
-          ORDER BY due,item LIMIT %s FOR UPDATE""",
-            (Jsonb(first["context"]), first["request"], size),
-        ).fetchall()
+        general = first["context"]["mode"] == "general"
+        resuming = first["agent_session"] is not None
+        if resuming:
+            rows = c.execute(
+                "SELECT * FROM analysis_jobs WHERE agent_session=%s AND state='pending' ORDER BY item FOR UPDATE",
+                (first["agent_session"],),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                """SELECT * FROM analysis_jobs WHERE state='pending' AND due<=now()
+                AND agent_session IS NULL AND (lease IS NULL OR lease_until<=now())
+                AND context=%s AND request IS NOT DISTINCT FROM %s
+                ORDER BY due,item LIMIT %s FOR UPDATE""",
+                (
+                    Jsonb(first["context"]),
+                    first["request"],
+                    first["context"]["batch_size"] if general else 1,
+                ),
+            ).fetchall()
+        session = None
         token = str(uuid4())
-        kinds = (
-            [
+        kinds = []
+        if general:
+            session_id = (
+                first["agent_session"]
+                if resuming
+                else agent_sessions.create(c, min(r["deadline"] for r in rows))["id"]
+            )
+            session = agent_sessions.claim(c, session_id)
+            token = session["lease"]
+            kinds = [
                 r["kind"]
                 for r in c.execute(
                     "SELECT DISTINCT kind FROM sources WHERE (config->>'enabled')::boolean"
                 )
             ]
-            if first["context"]["mode"] == "general"
-            else []
-        )
         for row in rows:
-            row["kinds"] = kinds
-            row["lease"] = token
-            row["attempts"] += 1
-            lease_seconds = 120
-            if row["context"]["mode"] == "general":
-                lease_seconds += (
-                    row["context"].get("agent_limits", {}).get("timeout_seconds", 300)
+            row.update(kinds=kinds, lease=token, session=session)
+            if not resuming:
+                row["attempts"] += 1
+            if general:
+                row["agent_session"] = session["id"]
+                row["activation"] = str(session["activation"])
+                c.execute(
+                    "UPDATE analysis_jobs SET agent_session=%s,attempts=%s,lease=NULL,lease_until=NULL WHERE item=%s AND task=%s",
+                    (session["id"], row["attempts"], row["item"], row["task"]),
                 )
-            c.execute(
-                "UPDATE analysis_jobs SET lease=%s,lease_until=LEAST(deadline,now()+%s*interval '1 second'),attempts=attempts+1 WHERE item=%s AND task=%s",
-                (
-                    token,
-                    lease_seconds,
-                    row["item"],
-                    row["task"],
-                ),
-            )
+            else:
+                c.execute(
+                    "UPDATE analysis_jobs SET lease=%s,lease_until=LEAST(deadline,now()+interval '120 seconds'),attempts=attempts+1 WHERE item=%s AND task=%s",
+                    (token, row["item"], row["task"]),
+                )
         return rows
 
 
 def finish_analysis(rows, results, error):
     with db.connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(730510)")
+        session = rows[0].get("session")
+        if session:
+            try:
+                agent_sessions.owned(c, session)
+            except agent_sessions.SessionBusy:
+                return
         for row in rows:
             result = results.get(row["item"])
             state = (
@@ -206,9 +230,10 @@ def finish_analysis(rows, results, error):
             )
             c.execute(
                 """UPDATE analysis_jobs SET state=%s,result=CASE WHEN %s::jsonb IS NULL OR (%s::jsonb='{"summary": []}'::jsonb AND result IS NOT NULL)
-                THEN result ELSE %s::jsonb END,error=%s,lease=NULL,
+                THEN result ELSE %s::jsonb END,error=%s,lease=NULL,agent_session=NULL,
               due=now()+%s*interval '1 second',changed=clock_timestamp()
-              WHERE item=%s AND task=%s AND lease=%s AND lease_until>now() AND state='pending'""",
+              WHERE item=%s AND task=%s AND state='pending' AND
+                ((agent_session=%s) OR (agent_session IS NULL AND lease=%s AND lease_until>now()))""",
                 (
                     state,
                     Jsonb(result) if result is not None else None,
@@ -220,9 +245,12 @@ def finish_analysis(rows, results, error):
                     min(60, 2 ** row["attempts"]),
                     row["item"],
                     row["task"],
+                    session["id"] if session else None,
                     row["lease"],
                 ),
             )
+        if session:
+            agent_sessions.acknowledge(c, session)
         advance(c)
 
 

@@ -30,6 +30,7 @@ For setup and proxy configuration, use the [backend instructions](../../README.m
 | AI_SEARCH_CALLS / AI_SEARCH_ITEMS / AI_SEARCH_THRESHOLD | Defaults three calls, ten additional unique items, and minimum quality 70 per scheduled general run. |
 | DEEPSEEK_API_KEY | Optional standalone web search credential. The deepseek_search discovery tool is available only when allowed and this key is nonempty; independent of the LLM provider and LLM_API_KEY. |
 | AGENT_MAX_REQUESTS / AGENT_HISTORY_CHARS / AGENT_TOOL_RESULT_CHARS / AGENT_TIMEOUT_SECONDS | Activation limits; see [AI processing](ai.md#limits). |
+| AGENT_CLEANUP_SECONDS / AGENT_FAILED_RETENTION_SECONDS | Temporary-session cleanup interval (600 seconds) and failure retention (86400 seconds). |
 | AI_TASKS | Task-specific prompt, skill text, allow_tools, max_tool_calls, and request_options; see [AI configuration](ai.md). |
 | MCP_SERVERS | Named TOML server tables: enabled, transport (http or sse), url, token_env, tools. Missing required credentials disables that server. |
 

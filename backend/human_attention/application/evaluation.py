@@ -4,7 +4,8 @@ from ..observability import event, failure, recovered
 
 from ..adapters import ai
 from ..adapters.ai.tasks import context
-from ..persistence import pipeline
+from ..persistence import pipeline, agent_sessions
+from ..adapters.ai.agent import History
 
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,13 @@ def evaluate_once(client, task=None):
     )
     results, error = {}, None
     try:
+        session = rows[0].get("session")
+        if session:
+            rows[0]["history"] = History.restore(
+                session["history"],
+                retained=session["retained"],
+                checkpoint=lambda state: agent_sessions.save(session, state),
+            )
         results = ai.analyze(client, rows)
     except Exception as exc:
         error = type(exc).__name__ + "; analysis attempt failed"

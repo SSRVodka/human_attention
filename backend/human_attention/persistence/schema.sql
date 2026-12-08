@@ -38,17 +38,24 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
 CREATE TABLE IF NOT EXISTS publications (
  item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
  ready boolean NOT NULL DEFAULT false, changed timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE TABLE IF NOT EXISTS agent_sessions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), activation uuid NOT NULL DEFAULT gen_random_uuid(),
+ retained boolean NOT NULL DEFAULT false, history jsonb NOT NULL DEFAULT '{}',
+ deadline timestamptz NOT NULL, delivered timestamptz, lease text, lease_until timestamptz,
+ changed timestamptz NOT NULL DEFAULT clock_timestamp());
+CREATE INDEX IF NOT EXISTS agent_sessions_cleanup ON agent_sessions(deadline,delivered) WHERE NOT retained;
 CREATE TABLE IF NOT EXISTS analysis_jobs (
  item text REFERENCES items(id) ON DELETE CASCADE, task text NOT NULL DEFAULT 'quality',
  request text REFERENCES collection_requests(request) ON DELETE CASCADE,
  context jsonb NOT NULL, input jsonb NOT NULL, state text NOT NULL DEFAULT 'pending',
  result jsonb, error text, attempts int NOT NULL DEFAULT 0, due timestamptz NOT NULL DEFAULT now(),
  deadline timestamptz NOT NULL, lease text, lease_until timestamptz,
- changed timestamptz NOT NULL DEFAULT clock_timestamp(), PRIMARY KEY(item,task));
+ changed timestamptz NOT NULL DEFAULT clock_timestamp(),
+ agent_session uuid REFERENCES agent_sessions(id) ON DELETE SET NULL, PRIMARY KEY(item,task));
 CREATE TABLE IF NOT EXISTS discovery_jobs (
  request text PRIMARY KEY REFERENCES collection_requests(request) ON DELETE CASCADE,
- state text NOT NULL DEFAULT 'pending', calls int NOT NULL DEFAULT 0, transcript jsonb NOT NULL DEFAULT '[]',
- evidence jsonb NOT NULL DEFAULT '[]', lease text, lease_until timestamptz, error text);
+ state text NOT NULL DEFAULT 'pending', evidence jsonb NOT NULL DEFAULT '[]', error text,
+ agent_session uuid REFERENCES agent_sessions(id) ON DELETE SET NULL);
 CREATE TABLE IF NOT EXISTS ratings (
  item text PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
  score int NOT NULL CHECK(score BETWEEN 0 AND 5),

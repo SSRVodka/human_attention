@@ -17,6 +17,7 @@ def database(monkeypatch):
     with db.connect() as c:
         c.execute("TRUNCATE search_pending,search_sessions")
         c.execute("UPDATE search_state SET initialized=false")
+        c.execute("TRUNCATE agent_sessions CASCADE")
         c.execute("TRUNCATE sources CASCADE")
         c.execute("TRUNCATE providers")
         c.execute("TRUNCATE provider_budgets")

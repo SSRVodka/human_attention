@@ -13,7 +13,7 @@ from ..adapters.ai.agent import History
 from ..adapters import tools
 from ..domain.identity import canonical
 from ..domain.pipeline import fresh, quality_score
-from ..persistence import discovery
+from ..persistence import discovery, agent_sessions
 
 
 log = logging.getLogger(__name__)
@@ -27,16 +27,13 @@ def discover_once(h):
     context = row["context"]
     task = context["tasks"]["discovery"]
     evidence = row["evidence"]
-    state = row["transcript"]
-    # Resume jobs queued before activation checkpoints used a structured state.
-    if isinstance(state, list):
-        state = {
-            "messages": state,
-            "calls": row["calls"],
-            "requests": sum(m["role"] == "assistant" for m in state),
-        }
+    session = row["session"]
     history = History.restore(
-        state, checkpoint=lambda state: discovery.checkpoint(row, state, evidence)
+        session["history"],
+        retained=session["retained"],
+        checkpoint=lambda state: agent_sessions.save(
+            session, state, lambda c: discovery.save_evidence(c, row, evidence)
+        ),
     )
     outcome, admitted = "failed", 0
     try:
@@ -76,7 +73,8 @@ def discover_once(h):
             history=history,
             deadline=row["deadline"].timestamp(),
             transform=collect_evidence,
-            activation_id=row["request"],
+            activation_id=str(session["activation"]),
+            session_id=session["id"],
         )
         available = {canonical(e["url"]): e for e in evidence}
         accepted = []

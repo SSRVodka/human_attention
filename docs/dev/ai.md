@@ -22,9 +22,9 @@ Collection checks freshness and identity before creating jobs, saving model call
 
 | Mechanism | Rule |
 | --- | --- |
-| Job identity | One analysis_jobs row per (item, task), with common claim, lease, retry, and completion logic |
+| Job identity | One analysis_jobs row per (item, task); general-model batches link to a stable agent session |
 | Concurrency | Two worker lanes, each with its own HTTP client |
-| Configuration | Run settings captured once; jobs inherit endpoint/task settings without credentials |
+| Configuration | Run settings captured once; recovery preserves batch membership, instructions, endpoint/task settings, and counters without storing credentials |
 | Results | Match by item ID; retry missing or malformed results independently within configured attempts |
 | Read model | item_analysis combines task results for feed, timeline, and Saved |
 | Regeneration | Reuse the job; retain the last successful summary until a nonempty replacement succeeds |
@@ -43,50 +43,67 @@ The scoring and general-model modules are independently enabled. General models 
 - General-task request_options accepts endpoint-supported generation fields, defaulting to empty. The application owns model, messages, tools, tool_choice, and stream.
 - DeepSeek thinking options are independent of the search provider. allow_tools is filtered by enabled adapters/servers and available credentials before reaching the model.
 
-## Agent activations
+## Agent sessions
 
-An activation begins with a user or framework request and ends with a final model reply or a terminal error. Summarization and discovery use the same loop; their instructions, tools, and result handlers differ.
+A session owns conversation history; an activation is one request through its final reply or terminal failure. The agent loop manages both through a shared history component. Summarization and discovery use temporary sessions; retained sessions support subsequent requests through the same internal interface.
 
 ```mermaid
 flowchart LR
-    Task[Task instructions and tools] --> Loop[Agent loop]
-    Loop <--> History[History and checkpoints]
-    Loop --> Model[Model adapter]
-    Model --> Reason{Completion reason}
-    Reason -->|tool calls| Tools[Tool adapters]
-    Tools --> Loop
-    Reason -->|stop| Reply[Final reply]
-    Reply --> Validate[Task validation and publication]
-    Reason -->|truncated or invalid| Error[Terminal error]
+    Jobs[Job scheduler] --> Loop[Agent loop]
+    Loop <--> History[History in memory]
+    History <--> Store[Session store]
+    Store <--> DB[(agent_sessions)]
+    Loop <--> Model[Model adapter]
+    Loop <--> Tools[Tool adapters]
+    Loop --> Reply[Final reply]
+    Reply --> Commit[Validate and commit results]
+    Commit --> Ack[Acknowledge delivery]
+    Ack --> Store
 ```
 
 | Component | Responsibility |
 | --- | --- |
-| Agent loop | Advance the activation, enforce budgets and deadlines, execute tools sequentially, and manage history through its history component |
-| History | Own ordered messages, counters, expiry, and status; append exchanges, checkpoint progress, and clear intermediate messages on termination |
-| Model adapter | Translate OpenAI-compatible finish_reason values: stop completes a reply; tool_calls continues the loop; other reasons fail the activation |
-| Task services | Build instructions, select tools, validate outputs, and admit or publish results |
-| Checkpoint callback | Store activation progress under the existing job lease; the loop has no database dependency |
+| Agent loop | Assemble context, exchange messages, execute tools, enforce limits, and manage history |
+| History component | Own the working copy of messages and counters; save progress, restore interrupted exchanges, and apply retention policy |
+| Session store | Persist history and activation identity; guard writes and result delivery with one ownership lease per session |
+| Job scheduler | Bind jobs to sessions and claim available work; preserve summary batch membership across recovery |
+| Task handlers | Prepare instructions, validate final replies, and commit summaries or admitted items with delivery acknowledgement |
 
-No tools means one model request. With tools enabled, the loop retains messages and tool results across turns. Every requested tool call receives a matching result or bounded error; failed executions consume an allowance. Unknown tools and malformed arguments are rejected without execution. The backend enforces the call budget, reserves the last permitted model request for a final reply without tools, and rejects further tool requests at that point.
+Multiple sessions have independent histories. Each session allows one active activation; different sessions can run within worker capacity. Summarization and discovery share the session store. System-1 retains its existing job execution path.
 
-The initial budget appears once in a user message. System instructions stay unchanged throughout the activation. Tool output is bounded before entering history; exceeding the total history limit ends the activation rather than removing instructions or breaking tool exchanges.
-
-### History lifecycle
+### Execution and recovery
 
 | Event | Behavior |
 | --- | --- |
-| Start | Create isolated history from the supplied messages; no prior activation is automatically included |
-| Model/tool request | Reserve usage before external IO; checkpoint when a callback is configured |
-| Tool result | Append the matching result and checkpoint the exchange |
-| Worker restart | Discovery resumes its checkpoint and consumed budget; unresolved calls receive an interruption result rather than being replayed |
-| Final reply | Clear intermediate history; keep the reply available for result handling |
-| Failure, cancellation, or expiry | Clear temporary history and stop; log the outcome without conversation text |
-| Job completion | Remove discovery checkpoints and temporary evidence after admission; retain validated results and required provenance |
+| New activation | Capture inputs and create a temporary session, or begin the next activation of an acknowledged retained session |
+| Model/tool call | Persist usage and intent before external IO; save the response before the next model turn |
+| Worker restart | Reclaim the session after ownership expires; recover history, counters, deadline, and batch membership |
+| Uncertain tool outcome | Append an interruption result instead of replaying the call; any replacement call consumes remaining budget |
+| Final reply | Persist the reply for delivery; clear intermediate messages only for temporary sessions |
+| Result commit | Commit validated results and acknowledge delivery in one transaction; repeated delivery cannot publish twice |
+| Terminal failure | End the activation; unresolved jobs may start a fresh activation within the existing retry limit |
+| Retained session | Preserve messages across acknowledged activations; reset activation counters and deadline for the next request |
 
-Summarization uses the history component in memory. Discovery supplies a database checkpoint callback for recovery; both use the same loop. A completed reply is checkpointed until admission commits, so a restart between those steps does not repeat the model request. A fresh summary retry starts another activation under AI_MAX_ATTEMPTS; its budgets reset, while discovery budgets survive checkpoint recovery. Worker leases cover the activation window, and job deadlines still apply.
+OpenAI-compatible stop completes a reply; tool_calls continues execution. Missing, truncated, filtered, or inconsistent completion reasons fail the activation. Structured-output validation belongs to the task handler.
 
-Future chat can retain history across activations by composing a different retention policy with the history component. Current activations discard intermediate history and provide no long-term-memory storage or retrieval.
+An empty toolset takes the single-request path. Otherwise, permitted tools run sequentially and every call receives a result or bounded error. Failed executions consume allowance; unavailable tools and malformed arguments are rejected. The loop reserves its last allowed model request for a final reply without tools.
+
+Instructions remain fixed during an activation; its initial budget is stated once outside the system prompt. Recovery preserves usage, while a fresh retry receives a new activation identity and budget. Oversized tool output is marked as truncated; exceeding the total history limit ends the activation without deleting instructions or breaking exchanges.
+
+### Persistence and cleanup
+
+| Record | Lifetime |
+| --- | --- |
+| agent_sessions | Authoritative history, current activation, counters, deadline, ownership, and delivery status |
+| Summary job links | Stable for the activation; detached when result handling commits so unresolved items can form a new retry batch |
+| discovery_jobs | Scheduling and bounded admission evidence; agent history and call counters live only in agent_sessions |
+| Successful temporary session | Eligible for deletion after result acknowledgement |
+| Failed or abandoned temporary session | Eligible after terminalization and the configured retention period |
+| Retained session | Excluded from automatic deletion; expiry ends its activation while preserving history |
+
+The existing summary worker performs bounded cleanup sweeps. Active ownership and undelivered replies within their processing deadline are protected. Expired abandoned activations are terminalized before cleanup, and committed application data remains intact. Sessions awaiting delivery can return their saved final reply without another model call.
+
+The database supplies durable state; memory holds the working copy. Session operations are internal backend interfaces.
 
 ### Limits
 
@@ -98,6 +115,8 @@ Future chat can retain history across activations by composing a different reten
 | AGENT_HISTORY_CHARS | 120000 | Serialized conversation size |
 | AGENT_TOOL_RESULT_CHARS | 16000 | Each tool-result message |
 | AGENT_TIMEOUT_SECONDS | 300 | Activation lifetime, capped by the job deadline |
+| AGENT_CLEANUP_SECONDS | 600 | Interval between cleanup sweeps, at most 100 records per operation |
+| AGENT_FAILED_RETENTION_SECONDS | 86400 | Failed temporary-session retention after acknowledgement or abandonment |
 
 Model requests use at most 90 seconds, shortened to the remaining activation time. Tools retain their adapter timeouts; the loop checks the deadline before and after each call and accepts no late result. Large tool results are marked as truncated. Limits are captured with the job configuration.
 
@@ -105,7 +124,7 @@ Model requests use at most 90 seconds, shortened to the remaining activation tim
 
 Discovery follows scheduled publication, including LLM-only runs. It uses enabled adapter searches and allowed MCP tools, considering at most three configured MCP servers per run.
 
-The loop checkpoints usage before each tool execution and saves history and evidence after results. Admission requires an evidence URL, freshness, sufficient selection quality, and deduplication. Admitted cards show AI Recommended; they bypass automatic scoring and recursive discovery. Manual refresh and explicit summary requests do not trigger discovery.
+The loop saves usage before each tool execution and persists history and admission evidence together after results. Admission requires an evidence URL, freshness, sufficient selection quality, and deduplication. Admitted cards show AI Recommended; they bypass automatic scoring and recursive discovery. Manual refresh and explicit summary requests do not trigger discovery.
 
 | Search connection | Contract |
 | --- | --- |
