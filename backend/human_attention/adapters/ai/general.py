@@ -86,7 +86,7 @@ def chat(
                     if choice.get("index", 0) != 0:
                         continue
                     delta = choice.get("delta") or {}
-                    for field in ("content", "reasoning_content"):
+                    for field in ("content", "reasoning_content", "reasoning"):
                         if delta.get(field):
                             message[field] = message.get(field, "") + delta[field]
                     for part in delta.get("tool_calls", []):
@@ -108,11 +108,25 @@ def chat(
                 if time.monotonic() - last >= 0.1:
                     if check_active:
                         check_active()
-                    progress({"text": message["content"], "tool": None})
+                    progress(
+                        {
+                            "text": message["content"],
+                            "reasoning": message.get("reasoning_content")
+                            or message.get("reasoning", ""),
+                            "tool": None,
+                        }
+                    )
                     last = time.monotonic()
         if calls:
             message["tool_calls"] = [calls[i] for i in sorted(calls)]
-        progress({"text": message["content"], "tool": None})
+        progress(
+            {
+                "text": message["content"],
+                "reasoning": message.get("reasoning_content")
+                or message.get("reasoning", ""),
+                "tool": None,
+            }
+        )
     normalized = {"stop": "final", "tool_calls": "tools"}.get(reason)
     if normalized is None:
         event(
@@ -184,6 +198,7 @@ def activate(
                 history.append(
                     {
                         "role": "user",
+                        "_internal": True,
                         "content": f"This activation allows at most {max_calls} tool calls across all tools. Use them selectively. When tools are unavailable, return the final reply from existing evidence.",
                     },
                     None if context_manager else limits["history_chars"],
@@ -217,7 +232,13 @@ def activate(
         def request(messages, definitions, timeout):
             kwargs = {}
             if progress is not None:
-                kwargs.update(progress=progress, check_active=check, usage=usage)
+                kwargs.update(
+                    progress=lambda value: progress(
+                        {**value, "position": len(history.messages) + 1}
+                    ),
+                    check_active=check,
+                    usage=usage,
+                )
             if context_manager:
                 estimated = context_manager.count(messages, definitions)
                 kwargs["output_limit"] = context_manager.headroom

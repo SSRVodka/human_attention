@@ -3,6 +3,7 @@
 from psycopg.types.json import Jsonb
 from . import database as db, agent_sessions as sessions
 from ..domain.contracts import ApplicationError
+from ..domain.conversation import present_turn
 
 
 FIELDS = "id,title,activation,history->>'status' status,progress,changed"
@@ -110,32 +111,70 @@ def references(c, ids):
     return [by_id[id] for id in dict.fromkeys(ids)]
 
 
+def view(c, id, before=None, limit=21):
+    row = c.execute(
+        f"""SELECT {FIELDS},history->>'requests' model_requests,history->>'calls' tool_calls,
+        COALESCE((WITH entries AS (
+            SELECT n,m,max(CASE WHEN m->>'role'='user' AND m ? '_request_id' THEN n END)
+                OVER (ORDER BY n) AS turn
+            FROM jsonb_array_elements(history->'messages') WITH ORDINALITY AS t(m,n)
+        ) SELECT jsonb_agg(page) FROM (
+            SELECT turn,jsonb_agg(m ORDER BY n) messages FROM entries
+            WHERE turn IS NOT NULL AND (%s::bigint IS NULL OR turn<%s)
+            GROUP BY turn ORDER BY turn DESC LIMIT %s
+        ) page), '[]'::jsonb) turns
+        FROM agent_sessions WHERE id=%s AND retained AND context IS NOT NULL""",
+        (before, before, limit, id),
+    ).fetchone()
+    if row is None:
+        raise ApplicationError(404, "Conversation not found")
+    return row
+
+
 def messages(id, before=None):
     with db.connect() as c:
-        get(c, id, columns="id")
-        rows = c.execute(
-            """SELECT n position,m message FROM agent_sessions,
-            jsonb_array_elements(history->'messages') WITH ORDINALITY AS t(m,n)
-            WHERE id=%s AND (m->>'role'='user' AND m ? '_request_id'
-              OR m->>'role'='assistant' AND NOT m ? 'tool_calls' AND COALESCE(m->>'content','')<>'')
-            AND (%s::bigint IS NULL OR n<%s) ORDER BY n DESC LIMIT 41""",
-            (id, before, before),
-        ).fetchall()
-    page = rows[:40]
-    return {
-        "messages": list(reversed(page)),
-        "cursor": page[-1]["position"] if len(rows) > 40 else None,
-    }
+        row = view(c, id, before)
+        rows = row["turns"]
+    page = rows[:20]
+    result = []
+    for turn in reversed(page):
+        current = turn["messages"][0].get("_request_id") == str(row["activation"])
+        result.extend(
+            present_turn(
+                turn["turn"],
+                turn["messages"],
+                row["status"] if current else None,
+                row["progress"] if current else None,
+            )
+        )
+    return {"messages": result, "cursor": page[-1]["turn"] if len(rows) > 20 else None}
 
 
 def state(id):
     with db.connect() as c:
-        row = c.execute(
-            f"SELECT {FIELDS},history->'reply' reply,history->>'requests' model_requests,history->>'calls' tool_calls FROM agent_sessions WHERE id=%s AND retained AND context IS NOT NULL",
-            (id,),
-        ).fetchone()
-        if row is None:
-            raise ApplicationError(404, "Conversation not found")
+        row = view(c, id, limit=1)
+        current = row.pop("turns")
+        row["current"] = (
+            present_turn(
+                current[0]["turn"],
+                current[0]["messages"],
+                row["status"],
+                row["progress"],
+            )
+            if current
+            else []
+        )
+        # Clients consume the public turn projection, never raw model/tool payloads.
+        row["progress"] = {
+            k: v
+            for k, v in row["progress"].items()
+            if k in {"text", "reasoning", "tool", "error"}
+        }
+        row["reply"] = (
+            {"role": "assistant", "content": row["current"][-1]["message"]["content"]}
+            if row["status"] == "complete" and row["current"]
+            else None
+        )
         return row
 
 

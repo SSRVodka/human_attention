@@ -189,7 +189,7 @@ def run(
             ):
                 reply = {"role": "assistant", "content": message["content"]}
                 if history.retained:
-                    history.append(reply, None if prepare else history_chars)
+                    history.append(message, None if prepare else history_chars)
                 history.finish("complete", reply)
                 return reply
             if reason != "tools" or not calls or not offered:
@@ -222,7 +222,9 @@ def run(
                         history.save()  # Reserve before external IO, under the storage lease.
                         try:
                             if progress:
-                                progress({"tool": name, "text": ""})
+                                progress(
+                                    {"tool": name, "tool_id": call["id"], "text": ""}
+                                )
                             result = invoke(name, arguments)
                         except (Interrupted, Cancelled):
                             raise

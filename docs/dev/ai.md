@@ -173,3 +173,9 @@ Configure credentials in TOML or environment variables and restart the API and w
 Every card can request a summary when the general model is enabled, including projects, images, and legacy cards. Input is stored text and metadata; image bytes are not fetched. Legacy begins at the next server-local day boundary. System-1 alone supplies scoring, not summaries.
 
 Ratings use 0–5, with null meaning unrated. The table stores an item reference, score, and timestamp; bookmarks and reading events are independent. GET /ratings/export joins content and task results into one JSONL row per rated item.
+
+### Chat search and activity
+
+`AI_TASKS.chat.allow_tools` selects from the shared tool catalog: `read_card`, `deepseek_search`, configured MCP names such as `tavily__tavily_search`, and enabled adapter searches (`local_google_news`, `local_arxiv`, `local_github`). Only configured, allowlisted tools are offered; chat uses its own optional `max_tool_calls` and does not inherit the discovery allowance. Search results supply citation URLs, and failed calls consume the same allowance as successful calls.
+
+Retained history preserves provider-returned reasoning on assistant messages, including final replies and tool-request rounds. Streaming accepts `reasoning_content` or `reasoning`; provider options under `AI_TASKS.chat.request_options` control whether the model returns it. The client receives a public turn projection with collapsible reasoning and tool details, while the model receives the intact protocol messages without client metadata. Partial text and reasoning from a stopped/failed activation remain attached to that turn when the next request starts.

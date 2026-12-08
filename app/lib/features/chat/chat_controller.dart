@@ -194,6 +194,7 @@ class ChatController extends ChangeNotifier {
             reconnect?.cancel();
             reconnecting = false;
             state = value;
+            mergeMessages([]);
             changed();
             if (refresh) loadMessages().catchError((Object e) => failed(e));
           },
@@ -216,6 +217,17 @@ class ChatController extends ChangeNotifier {
     reconnect = Timer(const Duration(seconds: 2), () => connect(current));
   }
 
+  void mergeMessages(List<Map<String, dynamic>> rows) {
+    final byPosition = <int, Map<String, dynamic>>{
+      for (final row in messages) row['position']: row,
+      for (final row in rows) row['position']: row,
+      for (final row in state['current'] ?? [])
+        row['position']: Map<String, dynamic>.from(row),
+    };
+    messages = byPosition.values.toList()
+      ..sort((a, b) => (a['position'] as int).compareTo(b['position'] as int));
+  }
+
   Future<void> loadMessages({bool more = false}) async {
     final id = selected, current = generation;
     if (id == null) return;
@@ -224,12 +236,7 @@ class ChatController extends ChangeNotifier {
     );
     if (disposed || current != generation) return;
     final rows = List<Map<String, dynamic>>.from(data['messages']);
-    final byPosition = <int, Map<String, dynamic>>{
-      for (final row in messages) row['position']: row,
-      for (final row in rows) row['position']: row,
-    };
-    messages = byPosition.values.toList()
-      ..sort((a, b) => (a['position'] as int).compareTo(b['position'] as int));
+    mergeMessages(rows);
     if (more || messagesCursor == null) messagesCursor = data['cursor'];
     changed();
   }

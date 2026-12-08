@@ -14,6 +14,7 @@ import 'package:human_attention/features/feed/feed_screen.dart';
 import 'feed_controls_test.dart' show StoredFeed;
 
 import 'package:human_attention/features/chat/chat_panel.dart';
+import 'package:human_attention/features/chat/chat_content.dart';
 import 'package:human_attention/features/settings/keyboard_shortcuts.dart';
 
 class ChatApi extends Api {
@@ -305,10 +306,44 @@ void main() {
       api.updates.add({
         'status': 'running',
         'activation': 'b',
-        'progress': {'text': 'Partial output'},
+        'current': [
+          {
+            'position': 2,
+            'message': {
+              'role': 'assistant',
+              'content': 'Partial output',
+              '_status': 'running',
+              '_activity': [
+                {
+                  'id': 'reasoning',
+                  'kind': 'thinking',
+                  'text': 'Check the source.',
+                },
+                {
+                  'id': 'search',
+                  'kind': 'tool',
+                  'name': 'deepseek_search',
+                  'status': 'running',
+                  'arguments': '{"query":"example"}',
+                },
+              ],
+            },
+          },
+        ],
       });
       await tester.pumpAndSettle();
-      expect(find.text('Partial output'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is ChatMarkdown && w.text == 'Partial output',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Web search'), findsOneWidget);
+      expect(find.text('Check the source.'), findsNothing);
+      final count = chat.messages.length;
+      await chat.loadMessages();
+      expect(chat.messages.length, count);
+      expect(chat.messages.last['message']['content'], 'Partial output');
       expect(chat.reconnecting, isFalse);
       expect(find.byTooltip('Stop reply'), findsOneWidget);
       expect(tester.takeException(), isNull);

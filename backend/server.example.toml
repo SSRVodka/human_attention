@@ -40,7 +40,7 @@ AGENT_CLEANUP_SECONDS = 600
 AGENT_FAILED_RETENTION_SECONDS = 86400
 AI_SEARCH_THRESHOLD = 70
 TAVILY_API_KEY = ""
-# Enables the standalone DeepSeek search tool when allowed for discovery.
+# Enables the standalone DeepSeek search tool when allowlisted for a general-model task.
 # Independent of LLM_API_KEY; no DeepSeek chat model is required.
 DEEPSEEK_API_KEY = ""
 
@@ -69,7 +69,8 @@ allow_tools = ["local_google_news", "local_arxiv", "local_github", "deepseek_sea
 request_options = {}
 
 [AI_TASKS.chat]
-allow_tools = ["read_card"]
+allow_tools = ["read_card", "deepseek_search"] # Search is exposed only with its configured key.
+# Other options: local_google_news, local_arxiv, local_github, tavily__tavily_search.
 skill = ""
 # Required model capability: set to your endpoint's actual context capacity.
 # context_tokens = 128000

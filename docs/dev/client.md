@@ -84,9 +84,13 @@ Feed and Saved share rating controls and annotation updates, including active ra
 | Reference chip | Open stored card text; remove a draft reference with its close button |
 | Desktop Enter / Shift+Enter | Send / newline |
 | Composer | Starts at two lines and grows to six; desktop Enter sends, Shift+Enter inserts a newline. Send requires message text; attachments and active reference searches do not qualify |
+| Assistant reply | Selectable Markdown; wide tables/code scroll horizontally; links open externally and image links require a click |
+| Activity | Collapsed Thinking and tool rows above each answer; expand arguments, bounded results, and source links |
 | Stop | Cancel backend execution; closing the panel keeps execution active |
 
-Conversation drafts and selected references are stored locally per backend and session. Stream snapshots replace partial output; paginated messages reconcile by position. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.
+Conversation drafts and selected references are stored locally per backend and session. Stream snapshots carry the current turn and replace its partial output and activity by stable position. History pages contain complete turns, keeping tool calls and reasoning attached to their answer. Refresh the session list when opening the panel or picker and after session edits; no background list polling. Interrupted streams reconnect and clear their connection notice after the next snapshot. Different devices can use separate sessions concurrently.
+
+The Markdown renderer uses a small Material compatibility wrapper to inherit the app palette, text metrics, and selection toolbar. User messages remain plain text. Thinking sections appear only when returned by the provider.
 
 Desktop Settings records, disables, or resets Open search (Ctrl+F) and Toggle AI conversation (Ctrl+J). Duplicate bindings, bare typing keys, and standard copy/paste editing combinations are rejected. Bindings are device-local and apply immediately; other dialogs retain focus. Search inherits Discover/Saved filters and scope; closing either panel preserves feed position.
 

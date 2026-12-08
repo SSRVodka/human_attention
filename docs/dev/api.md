@@ -130,13 +130,16 @@ Chat shares the configured backend and retained sessions across clients. One ses
 | GET /chat/status | enabled plus a configuration detail when unavailable |
 | GET /chat/sessions | 50 sessions, newest first; pass opaque cursor as before |
 | POST /chat/sessions | Create a retained conversation; returns id and title |
-| GET /chat/sessions/{id} | Activation ID, status, partial progress, final reply, counters, and changed timestamp |
+| GET /chat/sessions/{id} | Activation ID, status, current turn, partial progress, final reply, counters, and changed timestamp |
 | PATCH /chat/sessions/{id} | Rename with title (1–120 characters) |
 | DELETE /chat/sessions/{id} | Remove history and revoke worker ownership |
-| GET /chat/sessions/{id}/messages | Up to 40 user/final-assistant messages in chronological order; before uses the returned position cursor |
+| GET /chat/sessions/{id}/messages | Up to 20 complete turns (40 display messages), oldest first within each page; pass the opaque returned cursor as before |
 | POST /chat/sessions/{id}/messages | request_id (UUID), text, and references (card IDs); retries reuse the UUID; competing requests return 409 |
 | POST /chat/sessions/{id}/stop | Stop the current activation and revoke its ownership |
 | GET /chat/sessions/{id}/events | SSE snapshots of persisted state; replace by activation/status rather than appending text; deleted event ends a removed session |
+
+Each row has a stable `position` and `message`. Assistant display messages add `_activity`, `_status`, and optional `_error`; `_activity` contains ordered thinking, note, and tool entries. Tool entries include ID, name, status, arguments, bounded result preview, and source URLs. Credential fields are redacted. `current` contains the latest user/assistant pair with streamed text and reasoning merged in; clients replace these positions on each snapshot. This projection is separate from the provider transcript and preserves complete exchanges across pagination and compaction.
+
 | GET /items/{id}/card | Read one stored card, including cards outside the loaded feed |
 
 States are pending, running, complete, stopped, and failed. A stream begins with the latest snapshot, then emits changes and heartbeats. Disconnecting leaves backend execution active; reconnecting reads current state. Partial text remains labeled after failure or Stop and is never published as a final reply. Completed turns and tool results remain in the session transcript; session deletion removes them together.

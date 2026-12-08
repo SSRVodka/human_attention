@@ -68,6 +68,12 @@ def submit(id, request_id, text, references):
 
     def prepare(row, c):
         history = agent.History.restore(row["history"], retained=True)
+        for previous in reversed(history.messages):
+            if previous.get("_request_id"):
+                previous["_outcome"] = row["history"].get("status", "complete")
+                if previous["_outcome"] != "complete":
+                    previous["_partial"] = row.get("progress") or {}
+                break
         history.recover(None)
         messages = history.messages
         instruction = {

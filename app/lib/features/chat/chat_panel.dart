@@ -10,6 +10,7 @@ import '../feed/filter_panel.dart';
 import '../feed/source_identity.dart';
 import '../settings/keyboard_shortcuts.dart';
 import 'chat_controller.dart';
+import 'chat_content.dart';
 
 class ChatPanel extends StatefulWidget {
   const ChatPanel({
@@ -320,10 +321,11 @@ class _ChatPanelState extends State<ChatPanel> {
               : null,
         ),
       );
-  Widget message(Map<String, dynamic> value) {
+  Widget message(Map<String, dynamic> value, int position) {
     final mine = value['role'] == 'user';
     final colors = Theme.of(context).colorScheme;
     return Align(
+      key: ValueKey('${chat.selected}:$position'),
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: EdgeInsets.only(
@@ -343,13 +345,41 @@ class _ChatPanelState extends State<ChatPanel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(
-              value['content'] ?? '',
-              style: TextStyle(
-                height: 1.5,
-                color: mine ? colors.onPrimaryContainer : colors.onSurface,
+            if (!mine && (value['_activity'] as List? ?? []).isNotEmpty)
+              ChatActivity(
+                key: ValueKey('${chat.selected}:$position'),
+                entries: value['_activity'],
+                onOpen: widget.onOpen,
               ),
-            ),
+            if (!mine &&
+                value['_status'] != null &&
+                value['_status'] != 'complete')
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  {
+                        'pending': 'Waiting',
+                        'running': 'Responding',
+                        'failed': 'Failed',
+                        'stopped': 'Stopped',
+                      }[value['_status']] ??
+                      '',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+            if ((value['content'] as String? ?? '').isNotEmpty)
+              if (mine)
+                SelectableText(
+                  value['content'],
+                  style: TextStyle(
+                    height: 1.5,
+                    color: colors.onPrimaryContainer,
+                  ),
+                )
+              else
+                ChatMarkdown(text: value['content'], onOpen: widget.onOpen),
+            if (value['_error'] != null)
+              Text(value['_error'], style: TextStyle(color: colors.error)),
             if ((value['_refs'] as List? ?? []).isNotEmpty)
               Wrap(
                 children: [
@@ -482,11 +512,12 @@ class _ChatPanelState extends State<ChatPanel> {
                         : ListView(
                             reverse: true,
                             children: [
-                              if (chat.busy ||
-                                  [
-                                    'failed',
-                                    'stopped',
-                                  ].contains(chat.state['status']))
+                              if (chat.state['current'] == null &&
+                                  (chat.busy ||
+                                      [
+                                        'failed',
+                                        'stopped',
+                                      ].contains(chat.state['status'])))
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
                                     vertical: 12,
@@ -520,6 +551,7 @@ class _ChatPanelState extends State<ChatPanel> {
                               for (final row in chat.messages.reversed)
                                 message(
                                   Map<String, dynamic>.from(row['message']),
+                                  row['position'],
                                 ),
                               if (chat.messagesCursor != null)
                                 TextButton(
