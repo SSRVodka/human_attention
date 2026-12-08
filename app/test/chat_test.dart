@@ -29,6 +29,7 @@ class ChatApi extends Api {
     String path, {
     String method = 'GET',
     Object? body,
+    RequestCancellation? cancellation,
   }) async {
     if (path == '/chat/status') return {'enabled': true};
     if (path == '/chat/sessions') {
@@ -82,6 +83,7 @@ class ChatFeed extends StoredFeed {
     String path, {
     String method = 'GET',
     Object? body,
+    RequestCancellation? cancellation,
   }) => path == '/status'
       ? Future.value({'sources': [], 'ai': 'general:test'})
       : path.startsWith('/chat/')

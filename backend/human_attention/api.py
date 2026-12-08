@@ -334,18 +334,22 @@ async def chat_events(session_id: UUID, request: Request):
     from .persistence import chat
     from fastapi.encoders import jsonable_encoder
 
-    await asyncio.to_thread(chat.state, session_id)
+    initial = await asyncio.to_thread(chat.state, session_id)
 
     async def events():
+        state = initial
         changed = None
+        interval = 0.5
         while not await request.is_disconnected():
             try:
-                state = await asyncio.to_thread(chat.state, session_id)
+                if changed is not None:
+                    state = await asyncio.to_thread(chat.state, session_id, changed)
             except ApplicationError:
                 yield "event: deleted\ndata: {}\n\n"
                 return
-            if str(state["changed"]) != changed:
+            if state is not None:
                 changed = str(state["changed"])
+                interval = 0.5 if state["status"] in {"pending", "running"} else 5
                 yield (
                     "data: "
                     + json.dumps(jsonable_encoder(state), ensure_ascii=False)
@@ -353,7 +357,7 @@ async def chat_events(session_id: UUID, request: Request):
                 )
             else:
                 yield ": keepalive\n\n"
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(interval)
 
     return StreamingResponse(
         events(),

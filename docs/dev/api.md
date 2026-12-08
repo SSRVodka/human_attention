@@ -145,3 +145,5 @@ Each row has a stable `position` and `message`. Assistant display messages add `
 States are pending, running, complete, stopped, and failed. A stream begins with the latest snapshot, then emits changes and heartbeats. Disconnecting leaves backend execution active; reconnecting reads current state. Partial text remains labeled after failure or Stop and is never published as a final reply. Completed turns and tool results remain in the session transcript; session deletion removes them together.
 
 The server resolves reference labels and rejects missing cards. Tools retrieve stored text only when needed. Request IDs prevent duplicate user turns even after their reply completes. Clients keep drafts until send acknowledgement and restore their own selected conversation locally.
+
+Conversation event streams check the session change timestamp before reconstructing a turn. Pending/running replies check every 0.5 seconds; completed or stopped conversations check every five seconds. Unchanged sessions emit keepalives; deleted sessions emit a deletion event and close.

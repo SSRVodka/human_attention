@@ -27,6 +27,7 @@ class StoredFeed extends Api {
     String path, {
     String method = 'GET',
     Object? body,
+    RequestCancellation? cancellation,
   }) async {
     requests.add(path);
     if (path.startsWith('/timeline')) {
@@ -98,6 +99,7 @@ class SavedFeed extends StoredFeed {
     String path, {
     String method = 'GET',
     Object? body,
+    RequestCancellation? cancellation,
   }) async {
     if (path == '/saved') {
       return {

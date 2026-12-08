@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/api.dart';
+
 import '../../data/feed_filters.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
@@ -40,6 +42,7 @@ class _ChatPanelState extends State<ChatPanel> {
   List<FeedItem> matches = [];
   String? searchError, cursor;
   bool searching = false, pickerDismissed = false;
+  RequestCancellation? searchRequest;
   int generation = 0, highlighted = 0;
   double fraction = .85;
   bool get picking => input.text.startsWith('#') && !pickerDismissed;
@@ -72,6 +75,7 @@ class _ChatPanelState extends State<ChatPanel> {
   @override
   void dispose() {
     generation++;
+    searchRequest?.cancel();
     timer?.cancel();
     chat.removeListener(changed);
     input.dispose();
@@ -91,6 +95,7 @@ class _ChatPanelState extends State<ChatPanel> {
     chat.editDraft(value);
     timer?.cancel();
     generation++;
+    searchRequest?.cancel();
     setState(() {
       pickerDismissed = false;
       matches = [];
@@ -106,6 +111,8 @@ class _ChatPanelState extends State<ChatPanel> {
     final query = input.text.substring(1).trim();
     if (query.isEmpty) return;
     final current = ++generation;
+    searchRequest?.cancel();
+    final cancellation = searchRequest = RequestCancellation();
     setState(() {
       searching = true;
       searchError = null;
@@ -116,6 +123,7 @@ class _ChatPanelState extends State<ChatPanel> {
         filters,
         false,
         cursor: more ? cursor : null,
+        cancellation: cancellation,
       );
       if (!mounted || current != generation) return;
       setState(() {

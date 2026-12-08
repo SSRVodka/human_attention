@@ -502,3 +502,68 @@ def test_chat_search_uses_shared_catalog(configured, monkeypatch):
     assert "test-key" not in json.dumps(store.state(id), default=str)
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     assert tools.catalog(["deepseek_search"], [])[0] == []
+
+
+def test_unchanged_stream_skips_history_projection(configured, monkeypatch):
+    id = chat.create()["id"]
+    initial = store.state(id)
+    since = str(initial["changed"])
+    original = store.view
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "view", counted)
+    assert store.state(id, since) is None
+    assert calls == []
+    with db.connect() as c:
+        c.execute(
+            "UPDATE agent_sessions SET title='Updated', changed=clock_timestamp() WHERE id=%s",
+            (id,),
+        )
+    assert store.state(id, since)["title"] == "Updated"
+    assert len(calls) == 1
+    with db.connect() as c:
+        c.execute("DELETE FROM agent_sessions WHERE id=%s", (id,))
+    from human_attention.domain.contracts import ApplicationError
+
+    with pytest.raises(ApplicationError):
+        store.state(id, since)
+
+
+def test_stream_idle_active_and_deletion(configured, monkeypatch):
+    import asyncio
+    from human_attention.api import chat_events
+
+    id = chat.create()["id"]
+    delays = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    class Request:
+        async def is_disconnected(self):
+            return False
+
+    async def check():
+        response = await chat_events(id, Request())
+        stream = response.body_iterator
+        assert (await anext(stream)).startswith("data: ")
+        assert await anext(stream) == ": keepalive\n\n"
+        with db.connect() as c:
+            c.execute(
+                "UPDATE agent_sessions SET history=jsonb_set(history,'{status}','\"pending\"'), changed=clock_timestamp() WHERE id=%s",
+                (id,),
+            )
+        assert '"status": "pending"' in await anext(stream)
+        assert await anext(stream) == ": keepalive\n\n"
+        with db.connect() as c:
+            c.execute("DELETE FROM agent_sessions WHERE id=%s", (id,))
+        assert (await anext(stream)).startswith("event: deleted")
+        await stream.aclose()
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    asyncio.run(check())
+    assert delays == [5, 5, 0.5, 0.5]

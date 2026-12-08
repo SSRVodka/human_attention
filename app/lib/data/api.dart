@@ -5,7 +5,18 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+class RequestCancellation {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  bool cancelled = false;
+  void cancel() {
+    cancelled = true;
+    client.close(force: true);
+  }
+}
+
 class Api {
+  Api({this.requestTimeout = const Duration(seconds: 30)});
+  final Duration requestTimeout;
   String base = const String.fromEnvironment(
     'API_URL',
     defaultValue: 'http://127.0.0.1:8787',
@@ -28,29 +39,44 @@ class Api {
     String path, {
     String method = 'GET',
     Object? body,
+    RequestCancellation? cancellation,
   }) async {
-    final request = await client.openUrl(method, Uri.parse('$base$path'));
-    if (body != null) {
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(body));
-    }
-    final response = await request.close().timeout(const Duration(seconds: 30));
-    final text = await utf8.decoder.bind(response).join();
-    if (response.statusCode >= 400) {
-      if ((path == '/search' || path.startsWith('/chat/')) &&
-          [400, 404, 409, 410, 503].contains(response.statusCode)) {
-        final detail = jsonDecode(text)['detail'];
-        if (detail is String) throw HttpException(detail);
-      }
-      throw HttpException(
-        'Request failed (${response.statusCode}). ${response.statusCode == 409
-            ? 'Settings changed. Reload and review the latest values.'
-            : response.statusCode == 410
-            ? 'Refresh your feed.'
-            : 'Try again.'}',
+    HttpClientRequest? request;
+    try {
+      request = await (cancellation?.client ?? client).openUrl(
+        method,
+        Uri.parse('$base$path'),
       );
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close().timeout(requestTimeout);
+      final text = await response
+          .timeout(requestTimeout)
+          .transform(utf8.decoder)
+          .join();
+      if (response.statusCode >= 400) {
+        if ((path == '/search' || path.startsWith('/chat/')) &&
+            [400, 404, 409, 410, 503].contains(response.statusCode)) {
+          final detail = jsonDecode(text)['detail'];
+          if (detail is String) throw HttpException(detail);
+        }
+        throw HttpException(
+          'Request failed (${response.statusCode}). ${response.statusCode == 409
+              ? 'Settings changed. Reload and review the latest values.'
+              : response.statusCode == 410
+              ? 'Refresh your feed.'
+              : 'Try again.'}',
+        );
+      }
+      return jsonDecode(text) as Map<String, dynamic>;
+    } catch (_) {
+      request?.abort();
+      rethrow;
+    } finally {
+      cancellation?.client.close(force: true);
     }
-    return jsonDecode(text) as Map<String, dynamic>;
   }
 
   Stream<Map<String, dynamic>> events(String path) {

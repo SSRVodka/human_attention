@@ -150,8 +150,10 @@ def messages(id, before=None):
     return {"messages": result, "cursor": page[-1]["turn"] if len(rows) > 20 else None}
 
 
-def state(id):
+def state(id, since=None):
     with db.connect() as c:
+        if since is not None and str(get(c, id, columns="changed")["changed"]) == since:
+            return None
         row = view(c, id, limit=1)
         current = row.pop("turns")
         row["current"] = (

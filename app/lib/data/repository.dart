@@ -50,8 +50,10 @@ class Repository {
     FeedFilters filters,
     bool saved, {
     String? cursor,
+    RequestCancellation? cancellation,
   }) => api.request(
     '/search',
+    cancellation: cancellation,
     method: 'POST',
     body: {
       'query': query,

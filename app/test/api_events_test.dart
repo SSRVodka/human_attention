@@ -8,6 +8,47 @@ import 'package:human_attention/features/chat/chat_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final headers in [false, true]) {
+    for (final cancel in [false, true]) {
+      test(
+        'JSON request ${cancel ? "cancels" : "times out"} with headers=$headers',
+        () async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          final api = Api(requestTimeout: const Duration(milliseconds: 150))
+            ..base = 'http://127.0.0.1:${server.port}';
+          final ready = Completer<void>();
+          final requests = server.listen((request) async {
+            if (headers) {
+              request.response.bufferOutput = false;
+              request.response.write('{');
+              await request.response.flush();
+            }
+            ready.complete();
+          });
+          final cancellation = RequestCancellation();
+          final pending = api.request(
+            '/search',
+            cancellation: cancel ? cancellation : null,
+          );
+          final checked = expectLater(
+            pending,
+            throwsA(cancel ? isA<Exception>() : isA<TimeoutException>()),
+          );
+          try {
+            await ready.future.timeout(const Duration(seconds: 2));
+            if (cancel) cancellation.cancel();
+            await checked.timeout(const Duration(seconds: 2));
+          } finally {
+            cancellation.cancel();
+            api.client.close(force: true);
+            await server.close(force: true);
+            await requests.cancel();
+          }
+        },
+      );
+    }
+  }
+
   test('idle chat stream cancels without waiting for a new snapshot', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = Api()..base = 'http://127.0.0.1:${server.port}';

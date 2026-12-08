@@ -52,7 +52,8 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   String? get error => controller.error;
   bool active = true;
   int tab = 0, newItems = 0;
-  late final Timer timer;
+  Timer? viewTimer;
+  bool viewCheckQueued = false;
   Timer? updatesTimer;
   int dayNavigation = 0;
   bool navigatingDay = false;
@@ -82,6 +83,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     };
     WidgetsBinding.instance.addObserver(this);
     scroll.addListener(() {
+      scheduleViews();
       if (!navigatingDay &&
           scroll.position.extentAfter < 1200 &&
           !busy &&
@@ -91,10 +93,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         load();
       }
     });
-    timer = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => trackViews(),
-    );
+    scheduleViews();
     load();
     loadStatus();
     updatesTimer = Timer.periodic(
@@ -106,12 +105,17 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     active = state == AppLifecycleState.resumed;
-    if (!active) visibleSince.clear();
+    if (!active) {
+      visibleSince.clear();
+      viewTimer?.cancel();
+    } else {
+      scheduleViews();
+    }
   }
 
   @override
   void dispose() {
-    timer.cancel();
+    viewTimer?.cancel();
     updatesTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     scroll.dispose();
@@ -124,7 +128,21 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void scheduleViews() {
+    if (!mounted || viewCheckQueued) return;
+    viewCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      viewCheckQueued = false;
+      if (mounted) trackViews();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void didChangeMetrics() => scheduleViews();
+
   void trackViews() {
+    viewTimer?.cancel();
     if (!active || tab != 0 || navigatingDay) return;
     final box = viewport.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -132,6 +150,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     final end = start + box.size.height;
     rememberAnchor(start);
     final now = DateTime.now();
+    Duration? nextCheck;
     for (final entry in keys.entries) {
       if (viewed.contains(entry.key)) continue;
       final card = entry.value.currentContext?.findRenderObject() as RenderBox?;
@@ -146,16 +165,23 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       );
       if (overlap >= card.size.height / 2) {
         visibleSince.putIfAbsent(entry.key, () => now);
-        if (now.difference(visibleSince[entry.key]!).inMilliseconds >= 1000) {
+        final remaining =
+            const Duration(seconds: 1) -
+            now.difference(visibleSince[entry.key]!);
+        if (remaining <= Duration.zero) {
           viewed.add(entry.key);
+          visibleSince.remove(entry.key);
           controller.viewed(entry.key).catchError((Object e) {
             viewed.remove(entry.key);
           });
+        } else if (nextCheck == null || remaining < nextCheck) {
+          nextCheck = remaining;
         }
       } else {
         visibleSince.remove(entry.key);
       }
     }
+    if (nextCheck != null) viewTimer = Timer(nextCheck, scheduleViews);
   }
 
   void changed() {
@@ -260,6 +286,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    scheduleViews();
     final colors = Theme.of(context).colorScheme;
     final wide = MediaQuery.sizeOf(context).width > 800;
     final desktop = const {
@@ -960,30 +987,41 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget contentCard(FeedItem row) => ContentCard(
-    row: row,
-    cardKey: tab == 0 ? keys.putIfAbsent(row.id, () => GlobalKey()) : null,
-    thumbnail: repository.thumbnail(row.id),
-    scroll: tab == 0 ? scroll : savedScroll,
-    viewport: viewport,
-    downloading: downloads.containsKey(row.id),
-    progress: downloads[row.id],
-    onOpen: () => open(row.url),
-    onDownload: () => download(row),
-    onFeedback: (field, value) => feedback(row, field, value),
-    onAnalyze: () async {
-      try {
-        await controller.analyze(row);
-      } catch (_) {
-        message('Could not request a summary.');
-      }
-    },
-    onRating: (score) async {
-      try {
-        await controller.rate(row, score);
-      } catch (_) {
-        message('Could not save rating.');
-      }
-    },
-  );
+  Widget contentCard(FeedItem row) =>
+      NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: (_) {
+          scheduleViews();
+          return false;
+        },
+        child: SizeChangedLayoutNotifier(
+          child: ContentCard(
+            row: row,
+            cardKey: tab == 0
+                ? keys.putIfAbsent(row.id, () => GlobalKey())
+                : null,
+            thumbnail: repository.thumbnail(row.id),
+            scroll: tab == 0 ? scroll : savedScroll,
+            viewport: viewport,
+            downloading: downloads.containsKey(row.id),
+            progress: downloads[row.id],
+            onOpen: () => open(row.url),
+            onDownload: () => download(row),
+            onFeedback: (field, value) => feedback(row, field, value),
+            onAnalyze: () async {
+              try {
+                await controller.analyze(row);
+              } catch (_) {
+                message('Could not request a summary.');
+              }
+            },
+            onRating: (score) async {
+              try {
+                await controller.rate(row, score);
+              } catch (_) {
+                message('Could not save rating.');
+              }
+            },
+          ),
+        ),
+      );
 }

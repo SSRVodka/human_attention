@@ -13,6 +13,8 @@
 
 State uses ChangeNotifier/Listenable with injected repositories. data/ owns HTTP and response decoding; source configuration/catalog maps stay with their forms. Presentation owns scroll controllers, RenderBox measurements, focus, and BuildContext.
 
+HTTP JSON requests have a 30-second header timeout and a 30-second body inactivity timeout. Search and card-reference queries cancel their connections when superseded or dismissed.
+
 ## Feed ordering and updates
 
 | Event | Behavior |
@@ -28,6 +30,8 @@ State uses ChangeNotifier/Listenable with injected repositories. data/ owns HTTP
 The active client polls stored updates every ten seconds. Pull-to-refresh and the refresh icon share the explicit manual collection operation.
 
 ## Scrolling and timeline
+
+Visibility checks follow scrolling and layout changes; a one-shot timer records cards that stay at least half visible for one second. Stationary feeds stop checking once those cards are recorded.
 
 CustomScrollView and SliverMasonryGrid provide equal-width, variable-height cards: target 360 logical pixels per column, one column on phones. Mount visible slivers plus a 250-pixel layout buffer; check thumbnail visibility independently.
 

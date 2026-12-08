@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/api.dart';
+
 import '../../data/feed_filters.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
@@ -52,12 +54,14 @@ class _SearchPanelState extends State<SearchPanel> {
   late bool saved = widget.saved;
   List<FeedItem> items = [];
   Timer? debounce;
+  RequestCancellation? searchRequest;
   int generation = 0;
   bool loading = false, capped = false, indexing = false;
   String? cursor, error;
   @override
   void dispose() {
     generation++;
+    searchRequest?.cancel();
     debounce?.cancel();
     input.dispose();
     super.dispose();
@@ -66,6 +70,7 @@ class _SearchPanelState extends State<SearchPanel> {
   void changed() {
     debounce?.cancel();
     generation++;
+    searchRequest?.cancel();
     setState(() {
       items = [];
       cursor = error = null;
@@ -85,6 +90,8 @@ class _SearchPanelState extends State<SearchPanel> {
       return;
     }
     final current = ++generation;
+    searchRequest?.cancel();
+    final cancellation = searchRequest = RequestCancellation();
     setState(() {
       loading = true;
       error = null;
@@ -99,6 +106,7 @@ class _SearchPanelState extends State<SearchPanel> {
         filters,
         saved,
         cursor: more ? cursor : null,
+        cancellation: cancellation,
       );
       if (!mounted || current != generation) return;
       setState(() {

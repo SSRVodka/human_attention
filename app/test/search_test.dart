@@ -16,6 +16,7 @@ import 'feed_controls_test.dart' show StoredFeed;
 class SearchRepository extends Repository {
   SearchRepository() : super(Api());
   final requests = <String>[];
+  final cancellations = <RequestCancellation?>[];
   final responses = <Completer<Map<String, dynamic>>>[];
   @override
   Future<Map<String, dynamic>> search(
@@ -23,8 +24,10 @@ class SearchRepository extends Repository {
     FeedFilters filters,
     bool saved, {
     String? cursor,
+    RequestCancellation? cancellation,
   }) {
     requests.add(query);
+    cancellations.add(cancellation);
     final response = Completer<Map<String, dynamic>>();
     responses.add(response);
     return response.future;
@@ -276,6 +279,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     expect(repo.requests, ['old']);
     await tester.enterText(find.byType(TextField), 'new');
+    expect(repo.cancellations.first!.cancelled, isTrue);
     await tester.pump(const Duration(milliseconds: 600));
     repo.responses.last.complete(result('Latest'));
     await tester.pump();
@@ -290,6 +294,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'closing');
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpWidget(const SizedBox.shrink());
+    expect(repo.cancellations.last!.cancelled, isTrue);
     repo.responses.last.complete(result('Closed'));
     await tester.pump();
     expect(tester.takeException(), isNull);
