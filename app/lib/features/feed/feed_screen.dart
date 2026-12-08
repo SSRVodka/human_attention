@@ -39,7 +39,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   final scroll = ScrollController(), savedScroll = ScrollController();
   final downloads = <String, double?>{};
   final viewport = GlobalKey();
-  final keys = <String, GlobalKey>{};
+  final mountedCards = <String, ({BuildContext context, String day})>{};
   final visibleSince = <String, DateTime>{};
   final viewed = <String>{};
   final dayKeys = <String, GlobalKey>{};
@@ -148,17 +148,24 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     if (box == null || !box.hasSize) return;
     final start = box.localToGlobal(Offset.zero).dy;
     final end = start + box.size.height;
-    rememberAnchor(start);
+    (String, double)? nextAnchor;
+    String? anchorDay;
     final now = DateTime.now();
     Duration? nextCheck;
-    for (final entry in keys.entries) {
-      if (viewed.contains(entry.key)) continue;
-      final card = entry.value.currentContext?.findRenderObject() as RenderBox?;
+    for (final entry in mountedCards.entries) {
+      final card = entry.value.context.findRenderObject() as RenderBox?;
       if (card == null || !card.attached || !card.hasSize) {
         visibleSince.remove(entry.key);
         continue;
       }
       final top = card.localToGlobal(Offset.zero).dy;
+      if (top + card.size.height > start &&
+          top < end &&
+          (nextAnchor == null || top < nextAnchor.$2)) {
+        nextAnchor = (entry.key, top);
+        anchorDay = entry.value.day;
+      }
+      if (viewed.contains(entry.key)) continue;
       final overlap = math.max(
         0,
         math.min(end, top + card.size.height) - math.max(start, top),
@@ -181,6 +188,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         visibleSince.remove(entry.key);
       }
     }
+    visibleSince.removeWhere((id, _) => !mountedCards.containsKey(id));
+    anchor = nextAnchor;
+    if (anchorDay != null && anchorDay != selectedDay) {
+      setState(() => selectedDay = anchorDay!);
+    }
     if (nextCheck != null) viewTimer = Timer(nextCheck, scheduleViews);
   }
 
@@ -194,7 +206,6 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       navigatingDay = false;
       anchor = null;
       dayKeys.clear();
-      keys.clear();
       visibleSince.clear();
       viewed.clear();
       if (scroll.hasClients) scroll.jumpTo(0);
@@ -507,6 +518,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                             },
                           )
                         : Column(
+                            key: ValueKey(tab),
                             children: [
                               if (tab == 1)
                                 Padding(
@@ -605,29 +617,12 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     );
   }
 
-  void rememberAnchor(double start) {
-    final visible = <(String, double)>[];
-    for (final entry in keys.entries) {
-      final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top + box.size.height > start) visible.add((entry.key, top));
-    }
-    visible.sort((a, b) => a.$2.compareTo(b.$2));
-    anchor = visible.firstOrNull;
-    if (anchor != null) {
-      final row = items.where((r) => r.id == anchor!.$1).firstOrNull;
-      final day = row?.collectionDay ?? 'Earlier collection';
-      if (day != selectedDay && mounted) setState(() => selectedDay = day);
-    }
-  }
-
   void restoreAnchor((String, double)? savedAnchor, [int attempt = 0]) {
     if (savedAnchor == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroll.hasClients) return;
       final box =
-          keys[savedAnchor.$1]?.currentContext?.findRenderObject()
+          mountedCards[savedAnchor.$1]?.context.findRenderObject()
               as RenderBox?;
       final top = box != null && box.attached && box.hasSize
           ? box.localToGlobal(Offset.zero).dy
@@ -638,28 +633,25 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
         // Seek using nearby mounted cards, then correct to its measured offset.
         final target = layoutIndexes[savedAnchor.$1];
         if (target == null || attempt >= 12) return;
-        final nearby =
-            keys.entries
-                .where(
-                  (e) =>
-                      layoutIndexes.containsKey(e.key) &&
-                      e.value.currentContext != null,
-                )
-                .toList()
-              ..sort(
-                (a, b) => (layoutIndexes[a.key]! - target).abs().compareTo(
-                  (layoutIndexes[b.key]! - target).abs(),
-                ),
-              );
-        if (nearby.isEmpty) return;
-        final entry = nearby.first;
+        String? nearest;
+        var distance = double.infinity;
+        for (final id in mountedCards.keys) {
+          final index = layoutIndexes[id];
+          if (index == null) continue;
+          final next = (index - target).abs();
+          if (next < distance) {
+            distance = next.toDouble();
+            nearest = id;
+          }
+        }
+        if (nearest == null) return;
         final candidate =
-            entry.value.currentContext!.findRenderObject() as RenderBox;
+            mountedCards[nearest]!.context.findRenderObject() as RenderBox;
         if (!candidate.hasSize) return;
         delta =
             candidate.localToGlobal(Offset.zero).dy -
             savedAnchor.$2 +
-            (target - layoutIndexes[entry.key]!) *
+            (target - layoutIndexes[nearest]!) *
                 (candidate.size.height + 16) /
                 columns;
       } else {
@@ -810,6 +802,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                               ((bounds.maxWidth - side * 2 + 16) / 360).floor(),
                             );
                             return CustomScrollView(
+                              key: PageStorageKey(
+                                tab == 0 ? 'discover-feed' : 'saved-cards',
+                              ),
                               physics: const AlwaysScrollableScrollPhysics(),
                               controller: tab == 0 ? scroll : savedScroll,
                               scrollCacheExtent: const ScrollCacheExtent.pixels(
@@ -987,41 +982,95 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget contentCard(FeedItem row) =>
-      NotificationListener<SizeChangedLayoutNotification>(
-        onNotification: (_) {
-          scheduleViews();
-          return false;
-        },
-        child: SizeChangedLayoutNotifier(
-          child: ContentCard(
-            row: row,
-            cardKey: tab == 0
-                ? keys.putIfAbsent(row.id, () => GlobalKey())
-                : null,
-            thumbnail: repository.thumbnail(row.id),
-            scroll: tab == 0 ? scroll : savedScroll,
-            viewport: viewport,
-            downloading: downloads.containsKey(row.id),
-            progress: downloads[row.id],
-            onOpen: () => open(row.url),
-            onDownload: () => download(row),
-            onFeedback: (field, value) => feedback(row, field, value),
-            onAnalyze: () async {
-              try {
-                await controller.analyze(row);
-              } catch (_) {
-                message('Could not request a summary.');
-              }
-            },
-            onRating: (score) async {
-              try {
-                await controller.rate(row, score);
-              } catch (_) {
-                message('Could not save rating.');
-              }
-            },
-          ),
+  Widget contentCard(FeedItem row) => _MountedCard(
+    id: row.id,
+    day: row.collectionDay ?? 'Earlier collection',
+    registry: tab == 0 ? mountedCards : null,
+    child: NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        scheduleViews();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: ContentCard(
+          row: row,
+          thumbnail: repository.thumbnail(row.id),
+          scroll: tab == 0 ? scroll : savedScroll,
+          viewport: viewport,
+          downloading: downloads.containsKey(row.id),
+          progress: downloads[row.id],
+          onOpen: () => open(row.url),
+          onDownload: () => download(row),
+          onFeedback: (field, value) => feedback(row, field, value),
+          onAnalyze: () async {
+            try {
+              await controller.analyze(row);
+            } catch (_) {
+              message('Could not request a summary.');
+            }
+          },
+          onRating: (score) async {
+            try {
+              await controller.rate(row, score);
+            } catch (_) {
+              message('Could not save rating.');
+            }
+          },
         ),
-      );
+      ),
+    ),
+  );
+}
+
+// Registers only live card elements; independent of the sliver implementation.
+class _MountedCard extends StatefulWidget {
+  const _MountedCard({
+    required this.id,
+    required this.day,
+    required this.registry,
+    required this.child,
+  });
+  final String id, day;
+  final Map<String, ({BuildContext context, String day})>? registry;
+  final Widget child;
+  @override
+  State<_MountedCard> createState() => _MountedCardState();
+}
+
+class _MountedCardState extends State<_MountedCard> {
+  void register() {
+    widget.registry?[widget.id] = (context: context, day: widget.day);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    register();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    register();
+  }
+
+  @override
+  void didUpdateWidget(_MountedCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id || oldWidget.registry != widget.registry) {
+      oldWidget.registry?.remove(oldWidget.id);
+    }
+    register();
+  }
+
+  @override
+  void deactivate() {
+    if (widget.registry?[widget.id]?.context == context) {
+      widget.registry?.remove(widget.id);
+    }
+    super.deactivate();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

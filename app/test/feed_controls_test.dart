@@ -430,6 +430,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Repository 0'), findsOneWidget);
       expect(find.text('Repository 100'), findsNothing);
+      final dynamic state = tester.state(find.byType(FeedScreen));
+      expect(
+        state.mountedCards.length,
+        find.byType(Card, skipOffstage: false).evaluate().length,
+      );
       expect(find.byType(Card).evaluate().length, lessThan(12));
       final view = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
@@ -438,6 +443,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Repository 0'), findsNothing);
       expect(find.byType(Card).evaluate().length, inInclusiveRange(1, 12));
+      expect(
+        state.mountedCards.length,
+        find.byType(Card, skipOffstage: false).evaluate().length,
+      );
       view.controller!.jumpTo(0);
       await tester.pumpAndSettle();
       expect(find.text('Repository 0'), findsOneWidget);
@@ -486,6 +495,47 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     scroll.dispose();
   });
+
+  for (final width in [390.0, 1400.0]) {
+    testWidgets('Discover retains position across tab switches at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(home: FeedScreen(api: StoredFeed(300, itemsPerDay: 100))),
+      );
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      scroll.jumpTo(3000);
+      await tester.pumpAndSettle();
+      final offset = scroll.offset;
+      for (final destination in ['Saved', 'Settings', 'Saved']) {
+        await tester.tap(find.text(destination).last);
+        await tester.pumpAndSettle();
+        if (destination == 'Saved') {
+          await tester.tap(find.text(appearance.savedList ? 'Cards' : 'List'));
+          await tester.pumpAndSettle();
+          final savedScroll = tester
+              .widget<CustomScrollView>(find.byType(CustomScrollView))
+              .controller!;
+          savedScroll.jumpTo(
+            savedScroll.position.maxScrollExtent.clamp(0, 150),
+          );
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Discover').last);
+        await tester.pumpAndSettle();
+        expect(scroll.offset, closeTo(offset, 1));
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets(
     'focus loss and hidden restoration retain cards and scroll offset',

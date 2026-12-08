@@ -4,20 +4,25 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:human_attention/features/feed/feed_screen.dart';
+import 'package:human_attention/app.dart';
 
 import '../test/feed_controls_test.dart' show StoredFeed;
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
-  testWidgets('500-card scrolling frame timings', (tester) async {
+  testWidgets('500-card scrolling and tab restoration', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(home: FeedScreen(api: StoredFeed(500))),
+      AttentionApp(api: StoredFeed(500, itemsPerDay: 100)),
     );
     await tester.pumpAndSettle();
-    final scrollable = find.byType(Scrollable).last;
-    final controller = tester.state<ScrollableState>(scrollable).position;
+    final controller = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    // Let the desktop harness establish its window before warming the layout.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 3)),
+    );
     final timings = <FrameTiming>[];
     void collect(List<FrameTiming> frames) => timings.addAll(frames);
     // Warm layout and shaders, then replay the same viewport travel.
@@ -73,6 +78,16 @@ void main() {
     print(
       'SCROLL_METRICS ${jsonEncode({'frames': timings.length, 'hz': hz, 'width': tester.view.physicalSize.width, 'height': tester.view.physicalSize.height, 'build_p95_ms': build[(build.length * .95).floor()], 'raster_p95_ms': raster[(raster.length * .95).floor()], 'missed_ratio': slow / timings.length})}',
     );
+    controller.jumpTo(3000);
+    await tester.pumpAndSettle();
+    final offset = controller.offset;
+    for (final tab in ['Saved', 'Settings']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discover').last);
+      await tester.pumpAndSettle();
+      expect(controller.offset, closeTo(offset, 1));
+    }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

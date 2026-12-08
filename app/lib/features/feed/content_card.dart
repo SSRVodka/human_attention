@@ -11,7 +11,6 @@ class ContentCard extends StatelessWidget {
   const ContentCard({
     super.key,
     required this.row,
-    this.cardKey,
     required this.thumbnail,
     required this.scroll,
     required this.viewport,
@@ -24,7 +23,6 @@ class ContentCard extends StatelessWidget {
     this.onRating,
   });
   final FeedItem row;
-  final Key? cardKey;
   final String thumbnail;
   final ScrollController scroll;
   final GlobalKey viewport;
@@ -47,7 +45,7 @@ class ContentCard extends StatelessWidget {
         ? (dark ? const Color(0xffffb68b) : const Color(0xffa15b30))
         : (dark ? const Color(0xffbfc1ff) : const Color(0xff6262a1));
     final card = Card(
-      key: cardKey,
+      key: ValueKey('card-${row.id}'),
       color: colors.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(

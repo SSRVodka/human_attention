@@ -31,7 +31,7 @@ The active client polls stored updates every ten seconds. Pull-to-refresh and th
 
 ## Scrolling and timeline
 
-Visibility checks follow scrolling and layout changes; a one-shot timer records cards that stay at least half visible for one second. Stationary feeds stop checking once those cards are recorded.
+Mounted card elements register with the feed and unregister on deactivation. One geometry pass selects the reading anchor and checks visibility; a one-shot timer records cards that stay at least half visible for one second. Stationary feeds stop checking once those cards are recorded. Tracking uses Flutter element/layout APIs and does not depend on masonry renderer internals.
 
 CustomScrollView and SliverMasonryGrid provide equal-width, variable-height cards: target 360 logical pixels per column, one column on phones. Mount visible slivers plus a 250-pixel layout buffer; check thumbnail visibility independently.
 
@@ -45,6 +45,8 @@ flutter_staggered_grid_view is pinned to commit 4a05682cecca1a49c376add0e280a813
 | Anchor reflow | Keep at least 32 pixels of the anchor card visible |
 | Date selection | Scroll existing history; extend the same cursor for unloaded dates |
 | Concurrent navigation | Share the in-flight page request; cancel obsolete targets with a navigation token |
+
+Discover, Saved cards and Saved list use separate PageStorage identities for scroll positions; switching tabs preserves Discover’s offset.
 
 GET /timeline supplies all eligible collection dates independently of loaded pages. Annotation changes refresh this index; browsing older days retains newer arrivals. Earlier represents undated entries.
 

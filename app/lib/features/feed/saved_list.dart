@@ -52,6 +52,7 @@ class _SavedListState extends State<SavedList> {
         return RefreshIndicator(
           onRefresh: widget.onRefresh,
           child: CustomScrollView(
+            key: const PageStorageKey('saved-list'),
             controller: widget.scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
