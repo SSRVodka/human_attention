@@ -27,28 +27,17 @@ APIFY_TOKEN = ""
 APIFY_ACTOR_ID = "altimis~scweet"
 APIFY_MAX_ITEMS = 100
 
-# Jev receives scoring requests only, never tools or skills.
-# Commented budgets are optional examples: omitted = unlimited, 0 = no allowance.
-# Explicit task budgets override explicit server budgets. Negative values are invalid.
+# Optional AI budgets: omitted = unlimited; task values override server values.
+# Full reference: docs/dev/ai.md#budgets-and-context
 NEWS_MAX_AGE_DAYS = 7
 NEWS_ALLOW_UNDATED = true
 IMAGE_RUN_REQUEST_LIMIT = 10
 THUMBNAIL_CACHE_BYTES = 1073741824
-# SYSTEM1_INPUT_CHARS = 1800
-# LLM_INPUT_CHARS = 4000
 AI_MAX_ATTEMPTS = 3
 AI_BATCH_SIZE = 5
-# AI_OUTPUT_TOKENS = 3000
-# PIPELINE_TIMEOUT_SECONDS = 1800
-# AI_SEARCH_CALLS = 3 # Discovery default; a task's max_tool_calls overrides it.
-# AGENT_MAX_REQUESTS = 8 # Includes the final reply request.
-# AGENT_HISTORY_CHARS = 120000
-# AGENT_TOOL_RESULT_CHARS = 16000
-# AGENT_TIMEOUT_SECONDS = 300 # Also bounded by the job deadline.
 CHAT_WORKERS = 2 # Independent conversations; one activation per session.
 AGENT_CLEANUP_SECONDS = 600
 AGENT_FAILED_RETENTION_SECONDS = 86400
-# AI_SEARCH_ITEMS = 10
 AI_SEARCH_THRESHOLD = 70
 TAVILY_API_KEY = ""
 # Enables the standalone DeepSeek search tool when allowed for discovery.
@@ -68,13 +57,12 @@ SEARCH_DEBOUNCE_MS = 300 # Client typing delay, 0–2000 ms; Enter searches imme
 [AI_TASKS.summarization]
 skill = "" # Optional guidance beyond the built-in prompt.
 allow_tools = []
-# max_tool_calls = 0 # Optional; allow_tools=[] already excludes all tools.
 # Optional endpoint-supported generation options; empty for other providers.
 # DeepSeek example: request_options = { thinking = { type = "disabled" } }
 request_options = {}
 
 [AI_TASKS.discovery]
-# max_tool_calls = 3 # Omit to inherit AI_SEARCH_CALLS.
+# Optional: max_tool_calls = 3 (0 disables tools).
 skill = "" # Optional guidance beyond the built-in prompt.
 allow_tools = ["local_google_news", "local_arxiv", "local_github", "deepseek_search", "tavily__tavily_search"]
 
@@ -92,10 +80,6 @@ tokenizer = "auto" # Known OpenAI model ID; otherwise specify an override below.
 # tokenizer = "hf:organization/model" # Downloads tokenizer.json only; cached locally.
 # tokenizer_revision = "commit-or-tag"
 # tokenizer = "/path/to/tokenizer.json" # Offline deployment.
-# max_requests = 12 # Includes compaction and the final reply.
-# max_tool_calls = 5
-# timeout_seconds = 300
-# output_tokens = 3000
 request_options = {} # Provider options, including thinking, belong here.
 # For providers supporting streamed usage: { stream_options = { include_usage = true } }
 
