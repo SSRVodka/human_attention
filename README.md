@@ -1,6 +1,6 @@
 # Human Attention
 
-<img src="./figures/demo.png" />
+<img src="./figures/overview.png" />
 
 **A personal feed for things worth your attention.**
 
@@ -13,11 +13,11 @@ Built with Flutter, FastAPI, and PostgreSQL. Clients support **Android, Linux, a
 
 ## What it does
 
-- Collects GitHub Trending and topic searches, arXiv papers.
-- Adds your RSS/Atom, Google News, Hacker News, Telegram, Reddit, and X subscriptions on demand.
-- Shares daily source limits and subscription weights across clients, with separate manual-refresh allowances.
-- Deduplicates before AI processing. Jev (system-1) can score news; OpenAI-compatible models can summarize and discover related material within a search budget. Each module is optional.
-- Presents a lazy-loaded waterfall feed with date navigation, bookmarks, list/card views, and configurable colors.
+- **Aggregations**: Collects GitHub Trending and topic searches, arXiv papers.
+- **Sources**: Adds your RSS/Atom, Google News, Hacker News, Telegram, Reddit, and X subscriptions on demand.
+- **Configurations and rules**: Shares daily source limits and subscription weights across clients, with separate manual-refresh allowances. Presents feeds with configurable themes.
+- **AI processing**: Deduplicates before AI processing. Jev (system-1) can score news; OpenAI-compatible models can summarize and discover related material within a search budget. Each module is optional.
+- **AI Chats**: Reference cards to ask the AI questions and engage in discussion.
 
 > [!IMPORTANT]
 > 
@@ -87,5 +87,4 @@ See [BUILDING](BUILDING.md).
 ## Development Documentation
 
 See [docs/dev/](docs/dev/README.md).
-
 
