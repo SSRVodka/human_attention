@@ -1,5 +1,7 @@
+from contextlib import nullcontext
 import logging
 import time
+from ..adapters import sources
 from ..observability import event, failure, recovered
 
 import hashlib
@@ -19,7 +21,7 @@ from ..persistence import discovery, agent_sessions
 log = logging.getLogger(__name__)
 
 
-def discover_once(h):
+def discover_once(h=None):
     row = discovery.claim()
     if row is None:
         return False
@@ -64,18 +66,19 @@ def discover_once(h):
             evidence = (evidence + additions)[:90]
             return additions
 
-        message = activate(
-            h,
-            context,
-            messages,
-            task="discovery",
-            kinds=row["kinds"],
-            history=history,
-            deadline=row["deadline"].timestamp() if row["deadline"] else None,
-            transform=collect_evidence,
-            activation_id=str(session["activation"]),
-            session_id=session["id"],
-        )
+        with nullcontext(h) if h is not None else sources.client() as h:
+            message = activate(
+                h,
+                context,
+                messages,
+                task="discovery",
+                kinds=row["kinds"],
+                history=history,
+                deadline=row["deadline"].timestamp() if row["deadline"] else None,
+                transform=collect_evidence,
+                activation_id=str(session["activation"]),
+                session_id=session["id"],
+            )
         available = {canonical(e["url"]): e for e in evidence}
         accepted = []
         for candidate in json.loads(message.get("content") or "{}").get("items", []):

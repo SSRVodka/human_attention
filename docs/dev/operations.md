@@ -72,7 +72,7 @@ Use a compatible device or emulator and a backend address it can reach. Test nat
 
 Compose overrides the TOML database URL with its internal `DATABASE_URL` and `PGPASSWORD`; passwords need no URL encoding. `BACKEND_CONFIG` selects the host configuration file. Changing `POSTGRES_PASSWORD` after initialization also requires changing the PostgreSQL role password. The image performs no automatic import from the development database.
 
-All external HTTP uses the configured client and standard process proxy environment. Local Meilisearch requests explicitly bypass outbound proxies.
+All external HTTP uses the configured client and standard process proxy environment. Collection operations and AI analysis, discovery, and chat activations each own an HTTP client, reuse it within the operation, and close it on completion or failure. Idle polling creates no clients. This bounds the lifetime of failed proxy connections so later operations can recover. Local Meilisearch requests explicitly bypass outbound proxies.
 
 ## Search maintenance
 

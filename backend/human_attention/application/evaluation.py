@@ -1,5 +1,7 @@
+from contextlib import nullcontext
 import logging
 import time
+from ..adapters import sources
 from ..observability import event, failure, recovered
 
 from ..adapters import ai
@@ -15,7 +17,7 @@ def request(item):
     return pipeline.request_analysis(item, context())
 
 
-def evaluate_once(client, task=None):
+def evaluate_once(client=None, task=None):
     rows = pipeline.claim_analysis(task)
     if not rows:
         if task == "quality":
@@ -40,7 +42,8 @@ def evaluate_once(client, task=None):
                 retained=session["retained"],
                 checkpoint=lambda state: agent_sessions.save(session, state),
             )
-        results = ai.analyze(client, rows)
+        with nullcontext(client) if client is not None else sources.client() as client:
+            results = ai.analyze(client, rows)
     except Exception as exc:
         error = type(exc).__name__ + "; analysis attempt failed"
         failure(log, "analysis_failed", exc, **fields)

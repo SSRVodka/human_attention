@@ -1,7 +1,10 @@
 """Conversation preparation, card tools, and result delivery."""
 
+from contextlib import nullcontext
+
 import logging
 
+from ..adapters import sources
 from ..adapters.ai import agent, general, tasks
 from ..adapters.ai.context import Context
 from ..persistence import chat as store, agent_sessions, database as db
@@ -104,7 +107,7 @@ def submit(id, request_id, text, references):
     return store.submit(id, request_id, context, prepare)
 
 
-def run_once(client, shutdown=None):
+def run_once(client=None, shutdown=None):
     session = store.claim()
     if session is None:
         return False
@@ -130,21 +133,22 @@ def run_once(client, shutdown=None):
 
     try:
         context = session["context"]
-        general.activate(
-            client,
-            context,
-            [],
-            task="chat",
-            kinds=session["kinds"],
-            history=history,
-            deadline=session["deadline"].timestamp() if session["deadline"] else None,
-            activation_id=session["activation"],
-            session_id=session["id"],
-            local_tools=[(READ_CARD, lambda args: store.read_card(session, args))],
-            progress=lambda value: store.progress(session, value),
-            check_active=check,
-            context_manager=Context(context["tasks"]["chat"], context["model"]),
-        )
+        with nullcontext(client) if client is not None else sources.client() as client:
+            general.activate(
+                client,
+                context,
+                [],
+                task="chat",
+                kinds=session["kinds"],
+                history=history,
+                deadline=session["deadline"].timestamp() if session["deadline"] else None,
+                activation_id=session["activation"],
+                session_id=session["id"],
+                local_tools=[(READ_CARD, lambda args: store.read_card(session, args))],
+                progress=lambda value: store.progress(session, value),
+                check_active=check,
+                context_manager=Context(context["tasks"]["chat"], context["model"]),
+            )
         store.finish(session)
     except agent.Interrupted:
         pass

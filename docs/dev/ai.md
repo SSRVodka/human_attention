@@ -24,7 +24,7 @@ Collection checks freshness and identity before creating jobs, saving model call
 | Mechanism | Rule |
 | --- | --- |
 | Job identity | One analysis_jobs row per (item, task); general-model batches link to a stable agent session |
-| Concurrency | Quality and summary lanes plus CHAT_WORKERS conversation lanes (default 2); each owns its HTTP client |
+| Concurrency | Quality and summary lanes plus CHAT_WORKERS conversation lanes (default 2); each operation owns its HTTP client |
 | Configuration | Run settings captured once; recovery preserves batch membership, instructions, endpoint/task settings, and counters without storing credentials |
 | Results | Match by item ID; retry missing or malformed results independently within configured attempts |
 | Read model | item_analysis combines task results for feed, timeline, and Saved |

@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import logging
 import time
 from ..observability import event, failure as log_failure, recovered
@@ -78,7 +79,7 @@ def schedule(previous, now):
         minute += timedelta(minutes=1)
 
 
-def collect_once(client):
+def collect_once(client=None):
     run = store.claim(today())
     if run is None:
         store.publish()
@@ -86,48 +87,49 @@ def collect_once(client):
     start = time.monotonic()
     result = None
     failure = None
-    if run.fetch:
-        try:
-            result = sources.fetch(run.source, run.cursor, client)
-        except Exception as exc:
-            failure = retry(exc, run.attempts)
-            log_failure(
-                log,
-                "source_fetch_failed",
-                exc,
-                source=run.source.id,
-                run=run.id,
-                attempt=run.attempts + 1,
-                retry_seconds=failure[1],
-            )
-            if run.source.kind == "x":
-                failure = (
-                    failure[0].replace(
-                        "retry scheduled", "check Apify before manually retrying"
-                    ),
-                    failure[1],
+    with nullcontext(client) if client is not None else sources.client() as client:
+        if run.fetch:
+            try:
+                result = sources.fetch(run.source, run.cursor, client)
+            except Exception as exc:
+                failure = retry(exc, run.attempts)
+                log_failure(
+                    log,
+                    "source_fetch_failed",
+                    exc,
+                    source=run.source.id,
+                    run=run.id,
+                    attempt=run.attempts + 1,
+                    retry_seconds=failure[1],
                 )
-    if run.source.kind == "wallpaper":
-        run.staged = [
-            r
-            for r in run.staged
-            if sources.image_allowed(r.get("image_provider", ""), r.get("image", ""))
-        ]
-        if result:
-            result.items = [
+                if run.source.kind == "x":
+                    failure = (
+                        failure[0].replace(
+                            "retry scheduled", "check Apify before manually retrying"
+                        ),
+                        failure[1],
+                    )
+        if run.source.kind == "wallpaper":
+            run.staged = [
                 r
-                for r in result.items
-                if sources.image_allowed(
-                    getattr(r, "image_provider", ""), getattr(r, "image", "")
-                )
+                for r in run.staged
+                if sources.image_allowed(r.get("image_provider", ""), r.get("image", ""))
             ]
-    if not failure:
-        if result:
-            sources.omit_denied_previews(result.items, client)
-        else:
-            staged = [ContentItem.model_validate(row) for row in run.staged]
-            sources.omit_denied_previews(staged, client)
-            run.staged = [row.model_dump() for row in staged]
+            if result:
+                result.items = [
+                    r
+                    for r in result.items
+                    if sources.image_allowed(
+                        getattr(r, "image_provider", ""), getattr(r, "image", "")
+                    )
+                ]
+        if not failure:
+            if result:
+                sources.omit_denied_previews(result.items, client)
+            else:
+                staged = [ContentItem.model_validate(row) for row in run.staged]
+                sources.omit_denied_previews(staged, client)
+                run.staged = [row.model_dump() for row in staged]
     stats = store.finish(run, result, failure, today())
     if not failure:
         recovered(log, "source_fetch_failed", source=run.source.id)
